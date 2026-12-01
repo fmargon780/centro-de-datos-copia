@@ -52,8 +52,21 @@
     d.appendChild(b);
   }
 
-  async function usar(handle) {
-    if (!(await C.abrir(handle))) {
+  /* Fila 188: si la carpeta no contesta en 10 segundos (Google Drive para ordenador parado), se dice y se deja elegirla otra vez.
+     `turno` cuenta las carpetas pedidas: solo la última sigue; una que llega tarde se ignora si ya se pidió otra. */
+  var TEXTO_NO_CONTESTA = 'La carpeta «CENTRO DE DATOS» que elegiste otro día no contesta. Mira que Google Drive para ordenador esté abierto y vuelve a abrir la página, o elige la carpeta otra vez.';
+  var turno = 0;
+  function vigilar(mio) {
+    var t = setTimeout(function () { if (mio === turno) pedirElegir(TEXTO_NO_CONTESTA); }, window.TOPE_CARPETA_MS || 10000);
+    return function () { clearTimeout(t); };
+  }
+
+  async function usar(handle, mio, quitar) {
+    if (!mio) { mio = ++turno; quitar = vigilar(mio); }
+    var abierta;
+    try { abierta = await C.abrir(handle); } finally { quitar(); }
+    if (mio !== turno) return;
+    if (!abierta) {
       pedirElegir(DESDE_DISCO ? 'En este ordenador no encuentro la carpeta CENTRO DE DATOS. Para usar la copia hace falta Google Drive para ordenador. Si ya lo tienes, elige otra carpeta.' : 'Esa carpeta no es «CENTRO DE DATOS»: no tiene el fichero indice.json. Elige otra.');
       return;
     }
@@ -80,12 +93,15 @@
   }
 
   async function empezar() {
-    var h = null;
+    var mio = ++turno, quitar = vigilar(mio), h = null;
     try { h = await guardada(); } catch (e) { h = null; }
-    if (!h) { pedirElegir('Elige la carpeta «CENTRO DE DATOS» de Drive. Chrome te pedirá permiso para leerla y para guardar en ella.'); return; }
+    if (mio !== turno) return;
+    if (!h) { quitar(); pedirElegir('Elige la carpeta «CENTRO DE DATOS» de Drive. Chrome te pedirá permiso para leerla y para guardar en ella.'); return; }
     var permiso = 'prompt';
     try { permiso = await h.queryPermission({ mode: 'readwrite' }); } catch (e) { permiso = 'prompt'; }
-    if (permiso === 'granted') { await usar(h); return; }
+    if (mio !== turno) return;
+    if (permiso === 'granted') { await usar(h, mio, quitar); return; }
+    quitar();
     pedir('Chrome pide que vuelvas a dar permiso de leer y guardar en la carpeta.', 'Dar permiso', async function () {
       var r = 'denied';
       try { r = await h.requestPermission({ mode: 'readwrite' }); } catch (e) { r = 'denied'; }
