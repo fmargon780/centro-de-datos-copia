@@ -1,6 +1,6 @@
 /* Generado por pagina/construir.mjs a partir de la aplicación de hoy. No se edita a mano. */
 /* ==== Version.gs ==== */
-const VERSION_CD = 'CD v89';
+const VERSION_CD = 'CD v90';
 /* El lanzador más viejo con el que este programa funciona. Igual que lanzadorMinimo de manifiesto.json (lo vigila una prueba). */
 const LANZADOR_MINIMO = 2;
 
@@ -1030,6 +1030,7 @@ const COMPROBACIONES_FICHAJES_ = [
 /* Las comprobaciones del cuaderno de notas (fila 20 de BD Alumnado); su código está en ComprobCuaderno.gs. */
 const COMPROBACIONES_CUADERNO_ = [
   { id: 'cuaderno-lectura', fila: 20, que: 'Cuántas hojas y alumnos trae el cuaderno de notas que usa la ficha, cuántos avisos del fichero y cuántos alumnos llevan sus notas (solo cifras)', funcion: 'cmpCuadernoLectura_' },
+  { id: 'reservado-una-ficha', fila: 21, que: 'El fichero reservado (custodia y familia numerosa) tiene un registro por cada alumno de la ficha, sin repetir y sin ninguno de más, y cuántas columnas le faltan al listado (bien si 0 faltan, sobran o repiten; solo cifras)', funcion: 'cmpReservadoUnaFicha_' },
   { id: 'cuaderno-una-ficha', fila: 20, que: 'Quien está en el cuaderno lleva su número de suspensos, y quien no está no lleva ni suspensos ni notas (bien si 0 fichas mal; solo cifras)', funcion: 'cmpCuadernoUnaFicha_' }
 ];
 
@@ -3812,7 +3813,7 @@ const CONJUNTOS_ = [
     /* Quién puede entregar al conjunto y cómo se llama; y su ficha completa (el fichero que juntará partes y entregas). */
     entregas: ['bd-alumnado-ies'], aplicaciones: { 'bd-alumnado-ies': 'BD Alumnado' }, cambios: APPS_CON_CAMBIOS_,
     fichaCompleta: { clave: 'alumnado-bd', fichero: 'ALUMNADO-BD.json', acuerdo: 2, version: 2 },
-    fuentes: [{ clave: 'alumnado', lector: 'regalum', versionLector: 2 }, { clave: 'matricula', lector: 'matricula', versionLector: 1, porCurso: true, esMatricula: true },
+    fuentes: [{ clave: 'alumnado', lector: 'regalum', versionLector: 3 }, { clave: 'matricula', lector: 'matricula', versionLector: 1, porCurso: true, esMatricula: true },
       { clave: 'expediente-primaria', lector: 'expedientePrimaria', versionLector: 1, porAlumno: true, soloActuales: true },
       { clave: 'expediente-secundaria', lector: 'expedienteSecundaria', versionLector: 1, porAlumno: true, soloActuales: true },
       { clave: 'censo-neae', lector: 'censo', versionLector: 1, porCurso: true },
@@ -4050,7 +4051,10 @@ function leerRegAlum_(bytes, fuente, huella, conj, entrada) {
   });
   const tutores = columnasTutoresRegAlum_(cab);
   const celda = function (fila, j) { const v = j === -1 ? '' : String(fila[j] || '').trim(); return v || null; };
-  const salida = { lector: fuente.versionLector, clave: fuente.clave, huella: huella, anos: [], sinId: [], filas: [] };
+  /* Fila 21 de BD Alumnado: la custodia y la familia numerosa no van a los campos de la ficha, sino al fichero reservado (HechosReservado.gs). */
+  const iCustodia = donde('Custodia'), iFamilia = donde('Tipo de Familia Numerosa');
+  const salida = { lector: fuente.versionLector, clave: fuente.clave, huella: huella, anos: [], sinId: [], filas: [],
+    faltanColumnas: [iCustodia === -1 ? 'custodia' : '', iFamilia === -1 ? 'familiaNumerosa' : ''].filter(String) };
   const vistos = {};
   for (let f = 1; f < tabla.length; f++) {
     const fila = tabla[f];
@@ -4073,7 +4077,10 @@ function leerRegAlum_(bytes, fuente, huella, conj, entrada) {
       if (x.apellido1 || x.nombre || x.documento) t.push(x);
     });
     if (ano > 0 && !vistos[ano]) { vistos[ano] = true; salida.anos.push(ano); }
-    salida.filas.push({ id: id, ano: ano, v: v, t: t.length ? t : null, tr: [anoAcademicoHecho_(fila[iAno]) || null, celda(fila, iCurso), celda(fila, iUnidad), celda(fila, iEstado)] });
+    const reservada = [celda(fila, iCustodia), celda(fila, iFamilia)];
+    const nuevaFila = { id: id, ano: ano, v: v, t: t.length ? t : null, tr: [anoAcademicoHecho_(fila[iAno]) || null, celda(fila, iCurso), celda(fila, iUnidad), celda(fila, iEstado)] };
+    if (reservada[0] || reservada[1]) nuevaFila.r = reservada;
+    salida.filas.push(nuevaFila);
   }
   salida.anos.sort(function (a, b) { return a - b; });
   return salida;
@@ -4163,6 +4170,7 @@ function rutaDeParte_(conjunto, p) {
   if (p.entera) return 'hecho/' + conjunto + '/' + p.parte + '.json';
   if (p.parte === 'periodo') return 'hecho/' + conjunto + '/' + p.periodo + '/periodo.json';
   if (p.parte === 'historial') return 'hecho/' + conjunto + '/historial.json';
+  if (p.parte === 'reservado') return 'hecho/' + conjunto + '/reservado.json';
   return 'hecho/' + conjunto + '/' + (p.cursoEscolar ? p.cursoEscolar + (p.parte === 'curso' ? '/curso.json' : '/actuales.json') : 'antiguos.json');
 }
 
@@ -4177,7 +4185,7 @@ function partesAlumnado_(resumen) {
   if (tiene(c)) lista.push(c);
   if (tiene(c + 1)) lista.push(c + 1);
   return lista.map(function (y) { return { parte: 'actuales', cursoEscolar: parDeCursos_(y), anio: y }; })
-    .concat([{ parte: 'antiguos', cursoEscolar: '', anio: 0 }]);
+    .concat([{ parte: 'antiguos', cursoEscolar: '', anio: 0 }, { parte: 'reservado', cursoEscolar: '', anio: 0 }]);
 }
 
 /* Las filas de cada alumno, de la más vieja a la más nueva (a igual año, como vienen en el fichero), una sola vez por tanda. */
@@ -4231,6 +4239,7 @@ function registroDeAlumnado_(conj, id, filas, fila, matriculado, m, x) {
 /* La parte `parte` del alumnado. `anios` = los años de las partes `actuales` que se publican hoy. `grupos` = agruparAlumnado_(leido).
    `matriculas` = lo leído de los ficheros de matrícula del curso de la parte (vacío en `antiguos`); `expedientes` = lo leído de los dos tipos de expediente. */
 function montarAlumnado_(conj, leido, grupos, parte, anios, matriculas, otros) {
+  if (parte.parte === 'reservado') return montarReservado_(conj, leido, grupos);
   otros = otros || {};
   const expedientes = { 'expediente-primaria': otros['expediente-primaria'], 'expediente-secundaria': otros['expediente-secundaria'] };
   const sel = [];
@@ -4323,7 +4332,7 @@ function montarAlumnado_(conj, leido, grupos, parte, anios, matriculas, otros) {
 }
 
 /* Lo que hace que dos montajes sean «lo mismo»: todo menos `generado`. */
-function contenidoDeParte_(o) { return JSON.stringify({ columnas: o.columnasMatricula, columnasPersonal: o.columnasPersonal, columnasLibros: o.columnasLibros, columnasAusencias: o.columnasAusencias, columnaPersona: o.columnaPersona, columnasConsejo: o.columnasConsejo, periodo: o.periodo, periodos: o.periodos, ultimoPeriodo: o.ultimoPeriodo, hoy: o.hoy, listadoDel: o.listadoDel, personalMirado: o.personalMirado, alumnadoMirado: o.alumnadoMirado, funcionesSinGrupo: o.funcionesSinGrupo, entregadoPor: o.entregadoPor, entregado: o.entregado, cargos: o.cargos, ocupadosHoy: o.ocupadosHoy, campos: o.campos, registros: o.registros, avisos: o.avisos }); }
+function contenidoDeParte_(o) { return JSON.stringify({ faltanColumnas: o.faltanColumnas, columnas: o.columnasMatricula, columnasPersonal: o.columnasPersonal, columnasLibros: o.columnasLibros, columnasAusencias: o.columnasAusencias, columnaPersona: o.columnaPersona, columnasConsejo: o.columnasConsejo, periodo: o.periodo, periodos: o.periodos, ultimoPeriodo: o.ultimoPeriodo, hoy: o.hoy, listadoDel: o.listadoDel, personalMirado: o.personalMirado, alumnadoMirado: o.alumnadoMirado, funcionesSinGrupo: o.funcionesSinGrupo, entregadoPor: o.entregadoPor, entregado: o.entregado, cargos: o.cargos, ocupadosHoy: o.ocupadosHoy, campos: o.campos, registros: o.registros, avisos: o.avisos }); }
 
 /* Escribe la parte (siempre sobre el mismo fichero de Drive) y devuelve la entrada de `hechos`. Si sale lo mismo que había, solo cambian sus fuentes. */
 function escribirParte_(raiz, conj, parte, objeto, previa, fuentes) {
@@ -4346,6 +4355,37 @@ function escribirParte_(raiz, conj, parte, objeto, previa, fuentes) {
     hecho: ahoraMadrid_(), huella: huella_(bytes), registros: objeto.registros.length, bytes: bytes.length, alDia: true, fuentes: fuentes };
   if (parte.periodo) entrada.periodo = parte.periodo;
   return entrada;
+}
+
+/* ==== HechosReservado.gs ==== */
+/* La situación familiar reservada (fila 21 de BD Alumnado): la custodia y la familia numerosa de cada alumno, de la fila de RegAlum de su año de matrícula más reciente, en un fichero aparte,
+   `hecho/alumnado/reservado.json` (parte `reservado`). Solo lo lee BD Alumnado: no entra en `actuales`, ni en `antiguos`, ni en ALUMNADO-BD.json, ni en el diagnóstico. El domicilio ya está en la ficha. */
+const CAMPOS_RESERVADO_ = [
+  { clave: 'custodia', etiqueta: 'Custodia', apartado: 'Situación familiar', tipo: 'texto' },
+  { clave: 'familiaNumerosa', etiqueta: 'Tipo de familia numerosa', apartado: 'Situación familiar', tipo: 'texto' },
+  { clave: 'avisoCustodia', etiqueta: 'La custodia pide comprobar a quién se comunica', apartado: 'Situación familiar', tipo: 'si-no' }
+];
+
+/* Como `custodiaAvisa_` de BD Alumnado: en blanco, «compartida», «conjunta» y «ambos» no avisan; cualquier otra cosa, sí. */
+function custodiaAvisaHecho_(texto) {
+  const t = normalizarAlumno_(texto);
+  if (!t) return false;
+  return t.indexOf('compartid') === -1 && t.indexOf('conjunt') === -1 && t.indexOf('ambos') === -1;
+}
+
+function montarReservado_(conj, leido, grupos) {
+  const registros = grupos.orden.slice().sort().map(function (id) {
+    const filas = grupos.filasDe[id], r = filas[filas.length - 1].r || [null, null], datos = {};
+    const custodia = convertirValorHecho_(r[0], 'texto'), familia = convertirValorHecho_(r[1], 'texto');
+    if (custodia !== null) datos.custodia = custodia;
+    if (familia !== null) datos.familiaNumerosa = familia;
+    datos.avisoCustodia = custodiaAvisaHecho_(custodia || '');
+    return { id: id, datos: datos };
+  });
+  return { acuerdoHecho: conj.acuerdoHecho, conjunto: conj.conjunto, parte: 'reservado', cursoEscolar: '', generado: ahoraMadrid_(), origen: DUENO_CD_, reservado: true,
+    faltanColumnas: leido.faltanColumnas || [],
+    campos: CAMPOS_RESERVADO_.map(function (c) { return { clave: c.clave, etiqueta: c.etiqueta, apartado: c.apartado, tipo: c.tipo, dueno: DUENO_CD_, fuente: conj.fuentes[0].clave }; }),
+    registros: registros, avisos: [] };
 }
 
 /* ==== HechosEntregas.gs ==== */
@@ -4435,7 +4475,7 @@ function planFicha_(indice, conj) {
   const actuales = hechos.filter(function (h) { return h.parte === 'actuales'; });
   const base = actuales.filter(function (h) { return h.cursoEscolar === cursoActual_(); })[0] || actuales.filter(function (h) { return h.cursoEscolar === parDeCursos_(anioInicioActual_() - 1); })[0];
   if (!base) return null;
-  const otras = hechos.filter(function (h) { return h !== base; }).sort(function (a, b) { return ordenDeCurso_(b.cursoEscolar) - ordenDeCurso_(a.cursoEscolar); });
+  const otras = hechos.filter(function (h) { return h !== base && h.parte !== 'reservado'; }).sort(function (a, b) { return ordenDeCurso_(b.cursoEscolar) - ordenDeCurso_(a.cursoEscolar); });
   return { base: base, partes: [base].concat(otras) };
 }
 
@@ -8502,7 +8542,7 @@ const COMPROBACIONES_ = [
   { id: 'listados', fila: 14, que: 'Cuántas entradas tiene cada listado y cuántas se han quedado viejas', funcion: 'cmpListados_' }
 ].concat(COMPROBACIONES_FICHA_BD_, COMPROBACIONES_CORRECCIONES_, COMPROBACIONES_INSTRUCCIONES_, COMPROBACIONES_PROFESORADO_, COMPROBACIONES_HORARIO_, COMPROBACIONES_CENTRO2ID_, COMPROBACIONES_SOLICITUDES_, COMPROBACIONES_FICHAJES_, COMPROBACIONES_CUADERNO_, COMPROBACIONES_CONSULTAR_, COMPROBACIONES_LISTADOS_);
 function cmpFuncion_(nombre) {
-  return { cmpCentro2Identificacion_: cmpCentro2Identificacion_, cmpSolicitudesLectura_: cmpSolicitudesLectura_, cmpFichajesLectura_: cmpFichajesLectura_, cmpCuadernoLectura_: cmpCuadernoLectura_, cmpCuadernoUnaFicha_: cmpCuadernoUnaFicha_, cmpFichajesSuma_: cmpFichajesSuma_, cmpSolicitudesUnaFicha_: cmpSolicitudesUnaFicha_, cmpProfesoradoLectura_: cmpProfesoradoLectura_, cmpProfesoradoAlumnos_: cmpProfesoradoAlumnos_, cmpHorarioLectura_: cmpHorarioLectura_, cmpHorarioDias_: cmpHorarioDias_, cmpHorarioAvisos_: cmpHorarioAvisos_, cmpInstrucciones_: cmpInstrucciones_, cmpCorreccionesCruce_: cmpCorreccionesCruce_, cmpCorreccionesAplicadas_: cmpCorreccionesAplicadas_, cmpEnsayoFichaIgual_: cmpEnsayoFichaIgual_, cmpEnsayoPersonalIgual_: cmpEnsayoPersonalIgual_, cmpEnsayoTutoriasIgual_: cmpEnsayoTutoriasIgual_, cmpEnsayoConsejoIgual_: cmpEnsayoConsejoIgual_, cmpEnsayoLibrosIgual_: cmpEnsayoLibrosIgual_, cmpEnsayoEmpresasIgual_: cmpEnsayoEmpresasIgual_, cmpEnsayoAdministracionesIgual_: cmpEnsayoAdministracionesIgual_, cmpEnsayoCargosIgual_: cmpEnsayoCargosIgual_, cmpPaginaResponde_: cmpPaginaResponde_, cmpQuienMonta_: cmpQuienMonta_, cmpIdsRellenos_: cmpIdsRellenos_, cmpComprobIlegibles_: cmpComprobIlegibles_, cmpRegistroApartado_: cmpRegistroApartado_, cmpLibrosLectura_: cmpLibrosLectura_, cmpAusenciasLectura_: cmpAusenciasLectura_, cmpAusenciasUnaFicha_: cmpAusenciasUnaFicha_, cmpLibrosUnaFicha_: cmpLibrosUnaFicha_, cmpSubidasTemporales_: cmpSubidasTemporales_, cmpRecibidosPendientes_: cmpRecibidosPendientes_, cmpDiagnosticoLimpio_: cmpDiagnosticoLimpio_, cmpDiagnosticoEnvio_: cmpDiagnosticoEnvio_, cmpClaveGithub_: cmpClaveGithub_, cmpAntiguaSinPantalla_: cmpAntiguaSinPantalla_, cmpAvisosPantalla_: cmpAvisosPantalla_, cmpSoporteEnvio_: cmpSoporteEnvio_, cmpIndiceYCarpetas_: cmpIndiceYCarpetas_, cmpHechosPartes_: cmpHechosPartes_, cmpHechosIdUnico_: cmpHechosIdUnico_, cmpHechosCampos_: cmpHechosCampos_,
+  return { cmpCentro2Identificacion_: cmpCentro2Identificacion_, cmpSolicitudesLectura_: cmpSolicitudesLectura_, cmpFichajesLectura_: cmpFichajesLectura_, cmpCuadernoLectura_: cmpCuadernoLectura_, cmpReservadoUnaFicha_: cmpReservadoUnaFicha_, cmpCuadernoUnaFicha_: cmpCuadernoUnaFicha_, cmpFichajesSuma_: cmpFichajesSuma_, cmpSolicitudesUnaFicha_: cmpSolicitudesUnaFicha_, cmpProfesoradoLectura_: cmpProfesoradoLectura_, cmpProfesoradoAlumnos_: cmpProfesoradoAlumnos_, cmpHorarioLectura_: cmpHorarioLectura_, cmpHorarioDias_: cmpHorarioDias_, cmpHorarioAvisos_: cmpHorarioAvisos_, cmpInstrucciones_: cmpInstrucciones_, cmpCorreccionesCruce_: cmpCorreccionesCruce_, cmpCorreccionesAplicadas_: cmpCorreccionesAplicadas_, cmpEnsayoFichaIgual_: cmpEnsayoFichaIgual_, cmpEnsayoPersonalIgual_: cmpEnsayoPersonalIgual_, cmpEnsayoTutoriasIgual_: cmpEnsayoTutoriasIgual_, cmpEnsayoConsejoIgual_: cmpEnsayoConsejoIgual_, cmpEnsayoLibrosIgual_: cmpEnsayoLibrosIgual_, cmpEnsayoEmpresasIgual_: cmpEnsayoEmpresasIgual_, cmpEnsayoAdministracionesIgual_: cmpEnsayoAdministracionesIgual_, cmpEnsayoCargosIgual_: cmpEnsayoCargosIgual_, cmpPaginaResponde_: cmpPaginaResponde_, cmpQuienMonta_: cmpQuienMonta_, cmpIdsRellenos_: cmpIdsRellenos_, cmpComprobIlegibles_: cmpComprobIlegibles_, cmpRegistroApartado_: cmpRegistroApartado_, cmpLibrosLectura_: cmpLibrosLectura_, cmpAusenciasLectura_: cmpAusenciasLectura_, cmpAusenciasUnaFicha_: cmpAusenciasUnaFicha_, cmpLibrosUnaFicha_: cmpLibrosUnaFicha_, cmpSubidasTemporales_: cmpSubidasTemporales_, cmpRecibidosPendientes_: cmpRecibidosPendientes_, cmpDiagnosticoLimpio_: cmpDiagnosticoLimpio_, cmpDiagnosticoEnvio_: cmpDiagnosticoEnvio_, cmpClaveGithub_: cmpClaveGithub_, cmpAntiguaSinPantalla_: cmpAntiguaSinPantalla_, cmpAvisosPantalla_: cmpAvisosPantalla_, cmpSoporteEnvio_: cmpSoporteEnvio_, cmpIndiceYCarpetas_: cmpIndiceYCarpetas_, cmpHechosPartes_: cmpHechosPartes_, cmpHechosIdUnico_: cmpHechosIdUnico_, cmpHechosCampos_: cmpHechosCampos_,
     cmpFichaSinPerdidas_: cmpFichaSinPerdidas_, cmpJsonIlegibles_: cmpJsonIlegibles_, cmpConsultarPantalla_: cmpConsultarPantalla_, cmpConsultasGuardadas_: cmpConsultasGuardadas_, cmpConsultarCursoAnterior_: cmpConsultarCursoAnterior_, cmpConsultarSalida_: cmpConsultarSalida_, cmpListadosOrden_: cmpListadosOrden_, cmpHechosAvisos_: cmpHechosAvisos_, cmpHechosFuentes_: cmpHechosFuentes_, cmpTandas_: cmpTandas_, cmpEntradaSinRecoger_: cmpEntradaSinRecoger_, cmpHechosAlSubir_: cmpHechosAlSubir_, cmpTiempos_: cmpTiempos_, cmpMatriculaCruce_: cmpMatriculaCruce_, cmpMatriculaUnaFicha_: cmpMatriculaUnaFicha_, cmpMatriculaAulaEspecifica_: cmpMatriculaAulaEspecifica_, cmpCentro2Tablas_: cmpCentro2Tablas_, cmpExpedientesCruce_: cmpExpedientesCruce_, cmpHistoriaSinNegativos_: cmpHistoriaSinNegativos_, cmpCensoCruce_: cmpCensoCruce_, cmpEntregas_: cmpEntregas_, cmpFichaCompleta_: cmpFichaCompleta_, cmpCensoUnaFicha_: cmpCensoUnaFicha_, cmpSinClasificar_: cmpSinClasificar_, cmpListados_: cmpListados_, cmpAdmisionPorNivel_: cmpAdmisionPorNivel_, cmpPersonalCruce_: cmpPersonalCruce_, cmpPersonalUnaFicha_: cmpPersonalUnaFicha_, cmpTutoriasCruce_: cmpTutoriasCruce_, cmpTutoriasLectura_: cmpTutoriasLectura_, cmpTutoriasHoy_: cmpTutoriasHoy_, cmpTutoriasSobras_: cmpTutoriasSobras_, cmpConsejoCruce_: cmpConsejoCruce_, cmpConsejoUnaFicha_: cmpConsejoUnaFicha_, cmpConsejoHoy_: cmpConsejoHoy_, cmpEmpresasCruce_: cmpEmpresasCruce_, cmpEmpresasUnaFicha_: cmpEmpresasUnaFicha_, cmpAdministracionesCruce_: cmpAdministracionesCruce_, cmpAdministracionesUnaFicha_: cmpAdministracionesUnaFicha_, cmpCargosCruce_: cmpCargosCruce_, cmpCargosUnaFicha_: cmpCargosUnaFicha_, cmpCargosHoy_: cmpCargosHoy_, cmpContactosCruce_: cmpContactosCruce_, cmpContactosUnaFicha_: cmpContactosUnaFicha_, cmpFichaIgualQueBd_: cmpFichaIgualQueBd_, cmpFichaIgualClaves_: cmpFichaIgualClaves_, cmpSoporteBotonUnico_: cmpSoporteBotonUnico_, cmpListadosSinSolapes_: cmpListadosSinSolapes_ }[nombre];
 }
 /* Los ids de todos los ficheros (no borrados) de una carpeta y de sus hijas. */
@@ -11376,6 +11416,26 @@ function cmpCuadernoUnaFicha_(ctx) {
     });
   });
   return { estado: malos || partesMalas ? 'mal' : 'bien', cifras: { partes: d.length, registros: registros, 'fichas-mal': malos, 'partes-que-no-se-abren': partesMalas } };
+}
+
+/* Fila 21 de BD Alumnado. `reservado-una-ficha` (bien/mal): el fichero reservado tiene un registro por cada alumno de `actuales` y `antiguos`, sin repetir y sin ninguno de más; solo cifras (nunca una custodia). */
+function cmpReservadoUnaFicha_(ctx) {
+  const hechos = (ctx.indice.hechos || []).filter(function (h) { return h.conjunto === 'alumnado'; });
+  const r = hechos.filter(function (h) { return h.parte === 'reservado'; })[0];
+  if (!r) return { estado: 'sin datos', cifras: { registros: 0 } };
+  const pr = cmpAbrirParte_(ctx, r);
+  if (!pr) return { estado: 'mal', cifras: { 'no-se-abre': 1 } };
+  const ids = {};
+  let faltan = 0, sobran = 0, repetidos = 0, alumnos = 0;
+  hechos.filter(function (h) { return h.parte !== 'reservado'; }).forEach(function (h) {
+    const p = cmpAbrirParte_(ctx, h);
+    if (p) p.obj.registros.forEach(function (x) { if (!ids[x.id]) { ids[x.id] = 1; alumnos++; } });
+  });
+  const vistos = {};
+  pr.obj.registros.forEach(function (x) { if (vistos[x.id]) repetidos++; vistos[x.id] = true; if (!ids[x.id]) sobran++; });
+  Object.keys(ids).forEach(function (id) { if (!vistos[id]) faltan++; });
+  const columnas = (pr.obj.faltanColumnas || []).length;
+  return { estado: faltan || sobran || repetidos ? 'mal' : 'bien', cifras: { alumnos: alumnos, registros: pr.obj.registros.length, faltan: faltan, sobran: sobran, repetidos: repetidos, 'columnas-que-faltan': columnas } };
 }
 
 /* ==== Profesorado.gs ==== */
