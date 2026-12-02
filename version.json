@@ -1,6 +1,6 @@
 {
-  "version": "página nueva v47",
-  "commit": "4435d3d",
+  "version": "página nueva v48",
+  "commit": "a6b6ade",
   "ficheros": {
     ".nojekyll": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "ABRIR EL CENTRO DE DATOS.html": "8c4286ed5914900582434eb6e36dc87ed52fe9a86b62e29065704fa729aa3c94",
@@ -9,18 +9,18 @@
     "ajustes.js": "a2ea8e9a5408010a25809a97b18f30071d01d7053f5f71a8eab87dc97bf82006",
     "arranque.js": "42e8da58165f6442eec6e92e7385efb8237f873e97682940d6de21c36f457edf",
     "carpeta.js": "5355b7a82f29ae29dd6f5c7efd1feab6e8bc334653b21eb6c98ade87acd08261",
-    "commit.js": "eae148e2912ee91a6fefbccb84cce87a2bbe788f1ef2cef0a24ac41638f6f6ff",
+    "commit.js": "2066cbd5e1a34b7c0cb34e58e168563626ce947e88a9f2300a9f0b202c0cc983",
     "ensayo.js": "eeb42eee06ada1d053d0088dcb9fd9e01692905e11764850bd6fa92ede83a498",
     "escritura.js": "fd4101f4ade13787e94f950fd80c49fd22c48ed52a2bd52b39525acc1a754d7f",
     "generado/estilos.css": "301ca630863782d9d48bd5ff2f472eb53055fbeaf1e64165ea02074a37d670d0",
     "generado/pantalla.js": "a3a59c8d0351cea0d3cf7d289adadffcd1a749416d63e2194b3f1f982c96edbc",
-    "generado/programa.js": "58c70bb3a750abdc0d7cac029df9f9ee19e7d461f6dbb5669fd42b1b6dc3a162",
+    "generado/programa.js": "c44859b7ad0ee5a5b9a756471e9fd7c7101d8b458c50eb0225b02252338bcd62",
     "index.html": "1f2edf814b84bfffe271230a19fce9bb30feb08d1ef11f09f399ddc0edbf2c1b",
     "medidas.js": "b90bc11db319e94d00e317c7c2f1e9785449cfb2958df88da641639e4bafd6fc",
     "publicar.js": "446769cac6bdec8735a624cb25341ae3b41a2eb3d6f0a3e5499dc189924945ef",
     "servidor.js": "d8c653e75f8eeef0552e44a04876e2f06d9b26dd3d4ce4b67d37062fd60dc895",
     "sha256.js": "e1adddc64ad7c011ada5e8a53de4d815d3012229aac2ae67d4fbfbcd5207a824",
     "turno-escritura.js": "0aff4ba1b1bcaf0ee7cac57271fd23e0082b5e221584b3ebf3e685603adb8698",
-    "version.js": "10427daddc23ef38c3b6b50edbf2b2bb85dcb2fbcf8e0e90a92a22621ae6e35d"
+    "version.js": "8685af943e6b28ea4e5b4baf3fa37d2948fbea6d1715e8e4ecec7f774823d002"
   }
 }

@@ -1,6 +1,6 @@
 /* Generado por pagina/construir.mjs a partir de la aplicación de hoy. No se edita a mano. */
 /* ==== Version.gs ==== */
-const VERSION_CD = 'CD v87';
+const VERSION_CD = 'CD v88';
 /* El lanzador más viejo con el que este programa funciona. Igual que lanzadorMinimo de manifiesto.json (lo vigila una prueba). */
 const LANZADOR_MINIMO = 2;
 
@@ -662,6 +662,11 @@ const CATALOGO_ = [
   { clave: 'alumnado-bd', titulo: 'Alumnado completo', tituloFila: 'Ficha del alumno (la monta la aplicación)', traeFila: 'Todo lo de cada alumno junto, de todos los listados y de BD Alumnado.', tipo: 'json', usan: 'Gestor de asuntos', dias: 30, siempre: true, ficha: {},
     nombre: ['alumnado-bd.json'], json: { numero: 'acuerdo', listas: ['campos', 'alumnos'] },
     cuenta: { modo: 'json', lista: 'alumnos', uno: 'alumno', varios: 'alumnos' } },
+  /* Fila 189: el ALUMNADO-BD.json que genera BD Alumnado es una fuente del Centro de datos, no el que coge el Gestor: con lo suyo se completa lo que el Centro de datos no tiene (HechosFicha.gs).
+     Se reconoce por el mismo nombre y por `origen` distinto del Centro de datos (Reconocer.gs); su `nombre` no es el de ningún fichero real. Oculta, solo la vigente y la anterior. */
+  { clave: 'alumnado-bd-de-bd', titulo: 'Alumnado completo de BD Alumnado', tipo: 'json', oculta: true, soloUltimaAnterior: true, usan: 'Centro de datos', dias: 30, ficha: {},
+    nombre: ['alumnado-bd-de-bd.json'], json: { numero: 'acuerdo', listas: ['campos', 'alumnos'] },
+    cuenta: { modo: 'json', lista: 'alumnos', uno: 'alumno', varios: 'alumnos' } },
   /* Los que antes se subían solo en BD Alumnado: se reconocen por cómo empieza el nombre. */
   { clave: 'censo-neae', titulo: 'Censo NEAE', soloNombre: true, nombre: ['regalunee'], usan: USAN_A_MANO_, dias: 90, queEs: 'el censo NEAE',
     ficha: { curso: 'nombre' }, tambienEn: TAMBIEN_EN_BD_ },
@@ -773,6 +778,11 @@ const COMPROBACIONES_CONSULTAR_ = [
 /* Fila 184 */
 const COMPROBACIONES_LISTADOS_ = [
   { id: 'listados-orden', fila: 184, que: 'Que cada listado guardado tiene su fecha real de subida, que es la que usa la tabla de Listados para ordenar «De cuándo es» (bien si ninguno la pierde; solo cifras)', funcion: 'cmpListadosOrden_' }
+];
+
+/* Fila 189: la comprobación de que la ficha completa no pierde nada de lo de BD Alumnado; su código está en ComprobFicha.gs (misma razón que las de las solicitudes). */
+const COMPROBACIONES_FICHA_BD_ = [
+  { id: 'ficha-sin-perdidas', fila: 189, que: 'Nada de lo que trae el último ALUMNADO-BD.json de BD Alumnado falta en la ficha completa: cuántos alumnos, campos y valores no vacíos de BD no están en ella (bien si 0; solo cifras)', funcion: 'cmpFichaSinPerdidas_' }
 ];
 
 /* ==== Ficha.gs ==== */
@@ -2110,9 +2120,13 @@ function reconocerFichero_(nombre, bytes, opciones) {
     base.motivo = MOTIVO_NO_SE_;
     return base;
   }
-  const c = aprendida ? entradaCatalogo_(aprendida) : encajan[0];
+  let c = aprendida ? entradaCatalogo_(aprendida) : encajan[0];
   if (c.clave === 'entrega') return reconocerEntrega_(base, n, json);
-  if (c.clave === 'alumnado-bd' && relevoHecho_(carpetaDatos_())) { base.motivo = MOTIVO_YA_LO_GENERA_; return base; }
+  /* Fila 189: uno con `origen` del Centro de datos es el que hace él mismo (a «Sin clasificar»); cualquier otro es el de BD Alumnado y pasa a ser una fuente suya. */
+  if (c.clave === 'alumnado-bd') {
+    if (json && json.origen === DUENO_CD_) { base.motivo = MOTIVO_YA_LO_GENERA_; return base; }
+    c = entradaCatalogo_('alumnado-bd-de-bd');
+  }
   const f = c.aprendido ? sacarFichaAprendida_(c, nombre, opciones) : sacarFicha_(c, nombre, filas, opciones);
   if (c.porContenido && esPdf) fichaDeHorario_(f, bytes, opciones);   // fila 178: el curso y los profesores salen del PDF
   base.clave = c.clave; base.ficha = f.ficha; base.falta = f.falta; base.cursoSupuesto = f.cursoSupuesto; base.propuesta = f.propuesta; base.alumnoNombre = f.alumnoNombre || '';
@@ -2185,16 +2199,6 @@ function reconocerEntrega_(base, n, json) {
   base.clave = 'entrega';
   base.ficha = { cursoEscolar: '', ambito: m[1], periodo: m[2], alumno: '' };
   return base;
-}
-
-/* ¿Ya genera el Centro de datos el fichero completo? Desde que llegó la primera entrega válida: no se deshace. */
-function relevoHecho_(raiz) {
-  const avance = leerJson_(subcarpetaPorRuta_(raiz, '_interno'), 'hechos.json');
-  if (avance && avance.relevo) return true;
-  /* Solo cuentan las entregas de un conjunto con ficha completa: las de un conjunto entregado entero no hacen el relevo. */
-  return leerIndice_(raiz).listados.some(function (e) {
-    return e.clave === 'entrega' && CONJUNTOS_.some(function (c) { return c.fichaCompleta && c.conjunto === e.ambito; });
-  });
 }
 
 /* ==== Carpeta.gs ==== */
@@ -3037,8 +3041,7 @@ function migrarSinReconocer_(raiz) {
 /* Lo que hace falta saber para elegir una ficha entera con desplegables: los tipos de fichero que se pueden elegir. */
 function tiposParaPagina_(raiz) {
   const hayAlumnado = leerIndice_(raiz).listados.some(function (e) { return e.clave === 'alumnado'; });
-  const relevo = relevoHecho_(raiz);
-  return todosLosTipos_().filter(function (c) { return !c.oculta && !(c.clave === 'alumnado' && hayAlumnado) && !(c.clave === 'alumnado-bd' && relevo); }).map(function (c) {
+  return todosLosTipos_().filter(function (c) { return !c.oculta && !(c.clave === 'alumnado' && hayAlumnado) && c.clave !== 'alumnado-bd'; }).map(function (c) {
     return {
       clave: c.clave, titulo: c.titulo, aprendido: !!c.aprendido, ambitos: c.clave === 'matricula' ? NIVELES_ : c.ambitos || [], alumno: !!c.porAlumno,
       curso: c.aprendido ? c.usaCurso : !!(c.ficha || {}).curso,
@@ -3064,7 +3067,7 @@ function fichaDeCompletar_(p, datos) {
     if (!clave) throw new Error('Elige qué es este fichero.');
     c = entradaCatalogo_(clave);
     if (!c || c.oculta) throw new Error('Ese tipo de fichero no existe.');
-    if (clave === 'alumnado-bd' && relevoHecho_(carpetaDatos_())) throw new Error(MOTIVO_YA_LO_GENERA_);
+    if (clave === 'alumnado-bd') throw new Error(MOTIVO_YA_LO_GENERA_);
     if (clave === 'alumnado' && leerIndice_(carpetaDatos_()).listados.some(function (e) { return e.clave === 'alumnado'; })) {
       throw new Error('Ya hay un alumnado guardado. Para cambiarlo, suelta el fichero.');
     }
@@ -3535,7 +3538,7 @@ const CONJUNTOS_ = [
   { conjunto: 'alumnado', titulo: 'Alumnado', cuenta: 'alumnos', acuerdoHecho: ACUERDO_HECHO_, montador: 'alumnado', versionMontador: 5,
     /* Quién puede entregar al conjunto y cómo se llama; y su ficha completa (el fichero que juntará partes y entregas). */
     entregas: ['bd-alumnado-ies'], aplicaciones: { 'bd-alumnado-ies': 'BD Alumnado' }, cambios: APPS_CON_CAMBIOS_,
-    fichaCompleta: { clave: 'alumnado-bd', fichero: 'ALUMNADO-BD.json', acuerdo: 2, version: 1 },
+    fichaCompleta: { clave: 'alumnado-bd', fichero: 'ALUMNADO-BD.json', acuerdo: 2, version: 2 },
     fuentes: [{ clave: 'alumnado', lector: 'regalum', versionLector: 2 }, { clave: 'matricula', lector: 'matricula', versionLector: 1, porCurso: true, esMatricula: true },
       { clave: 'expediente-primaria', lector: 'expedientePrimaria', versionLector: 1, porAlumno: true, soloActuales: true },
       { clave: 'expediente-secundaria', lector: 'expedienteSecundaria', versionLector: 1, porAlumno: true, soloActuales: true },
@@ -4130,7 +4133,10 @@ function aceptarEntrega_(entrega, publicadas, ids, huellasDeAhora) {
 
 /* ==== HechosFicha.gs ==== */
 /* La ficha completa de un conjunto (plan 6.5): la unión, por id, de todas sus partes y de todas sus entregas. Para el alumnado es ALUMNADO-BD.json (clave `alumnado-bd`, acuerdo 2),
-   que hasta el relevo genera BD Alumnado y desde la primera entrega genera el Centro de datos. Siempre sobre el mismo fichero de Drive; no deja nada en anteriores/. */
+   que desde la fila 189 genera siempre el Centro de datos, sin esperar a ninguna entrega. Lo que él no tiene lo completa con el último ALUMNADO-BD.json de BD Alumnado, que es una fuente suya
+   (clave `alumnado-bd-de-bd`, oculta): si un dato de un alumno no está en el Centro de datos y sí en ese fichero, va el del fichero; un valor del Centro de datos nunca se pisa.
+   Siempre sobre el mismo fichero de Drive; no deja nada en anteriores/. */
+const CLAVE_BD_FUENTE_ = 'alumnado-bd-de-bd';
 
 /* El orden de los datos de ALUMNADO-BD.json (CAMPOS_GESTOR de BD Alumnado, referencia/bd-alumnado/ParaElGestor.gs). */
 const ORDEN_FICHA_ = ('apellido1 apellido2 nombre alumno sexo fechaNacimiento documento localidadNacimiento nacionalidad curso unidad tutorUnidad ensenanza estadoMatricula edad materias modalidad ' +
@@ -4170,7 +4176,7 @@ function ordenarCampos_(campos) {
 /* Monta la ficha completa y la escribe si ha cambiado. `t` = { conj, plan, huellas, entregas }. */
 function montarFichaCompleta_(raiz, t, avance, cache) {
   const t0 = new Date().getTime();
-  const conj = t.conj, fc = conj.fichaCompleta, indice = leerIndice_(raiz);
+  const conj = t.conj, fc = conj.fichaCompleta;
   const objetos = t.plan.partes.map(function (h) { return JSON.parse(bytesATexto_(ficheroDeEntrada_(h).getBlob().getBytes())); });
   const leido = cargarLeido_(raiz, conj.fuentes[0].clave);
   if (!leido) { avance.completa = { huellas: t.huellas, version: fc.version, cuando: ahoraMadrid_(), alumnos: 0, campos: 0, segundos: 0 }; return; }
@@ -4197,6 +4203,8 @@ function montarFichaCompleta_(raiz, t, avance, cache) {
     });
   });
   campos.forEach(function (c) { if (!c.columnas) delete c.columnas; });
+  /* El último fichero de BD Alumnado pasa a ser una fuente (si aún no lo es) y completa lo que falta, después de las entregas. */
+  colocarFuenteBd_(raiz, fc);
   /* Las entregas. */
   const publicadas = {};
   campos.forEach(function (c) { publicadas[c.clave] = true; });
@@ -4212,22 +4220,118 @@ function montarFichaCompleta_(raiz, t, avance, cache) {
     ac.cuentas.cuando = e.entrada.subido;
     cuentasPorApp[e.aplicacion] = ac.cuentas;
   });
+  const desdeBd = unirFuenteBd_(leerFuenteBd_(raiz, fc), publicadas, campos, registros, orden);
   const claveAlumno = function (r) { return normalizarAlumno_(r.datos.alumno); };
   const alumnos = orden.map(function (id) { return { idEscolar: id, matriculado: registros[id].matriculado, datos: registros[id].datos }; });
   alumnos.sort(function (a, b) { const x = claveAlumno(a), y = claveAlumno(b); return x < y ? -1 : (x > y ? 1 : (a.idEscolar < b.idEscolar ? -1 : 1)); });
   const anio = anioDeCurso_(t.plan.base.cursoEscolar);
   const objeto = { acuerdo: fc.acuerdo, generado: ahoraMadrid_(), origen: DUENO_CD_, cursoAcademico: anio + '-' + (anio + 1), campos: ordenarCampos_(campos), alumnos: alumnos };
-  escribirFichaCompleta_(raiz, conj, objeto, indice);
+  escribirFichaCompleta_(raiz, conj, objeto, leerIndice_(raiz));   // el índice de ahora: la fuente de BD Alumnado ya no está donde estaba
   avance.completa = { huellas: t.huellas, version: fc.version, cuando: ahoraMadrid_(), cursoEscolar: t.plan.base.cursoEscolar, alumnos: alumnos.length, campos: objeto.campos.length,
-    segundos: Math.round((new Date().getTime() - t0) / 1000) };
+    segundos: Math.round((new Date().getTime() - t0) / 1000), desdeBd: desdeBd };
   avance.entregas = avance.entregas || {};
   avance.entregas[conj.conjunto] = cuentasPorApp;
   avance.relevo = true;
 }
 
+/* Fila 189. La fuente de BD Alumnado: su entrada del índice (la que ya es fuente, o el ALUMNADO-BD.json que aún no es del Centro de datos), sin abrir el fichero. */
+function entradaFuenteBd_(indice, fc) {
+  const fuente = buscarEnIndice_(indice, CLAVE_BD_FUENTE_, '');
+  if (fuente) return fuente;
+  const previa = buscarEnIndice_(indice, fc.clave, '');
+  return previa && previa.subidoPor !== DUENO_CD_ ? previa : null;
+}
+
+/* El ALUMNADO-BD.json que generó BD Alumnado y aún está en `alumnado-bd` pasa a su sitio de fuente (`alumnado-bd-de-bd`) con sus anteriores, antes de que el del Centro de datos ocupe el suyo.
+   Primero se mueve el fichero y el índice va el último. Si ya había una fuente más nueva, el viejo baja a anteriores/ como antes de la fila 189. */
+function colocarFuenteBd_(raiz, fc) {
+  const previa = buscarEnIndice_(leerIndice_(raiz), fc.clave, '');
+  if (!previa || previa.subidoPor === DUENO_CD_) return;
+  const hayFuente = !!buscarEnIndice_(leerIndice_(raiz), CLAVE_BD_FUENTE_, '');
+  let fichero = null, yaMovido = false;
+  try { fichero = ficheroDeEntrada_(previa); } catch (e) { fichero = null; }
+  /* Si una tanda anterior se cortó entre mover el fichero y escribir el índice, ya está en su sitio de fuente: se recupera. */
+  if (!fichero && !hayFuente) {
+    try { const it = subcarpetaPorRuta_(raiz, 'listados/' + CLAVE_BD_FUENTE_).getFilesByName(previa.fichero); if (it.hasNext()) { fichero = it.next(); yaMovido = true; } } catch (e) { fichero = null; }
+  }
+  let anteriores = 0;
+  if (yaMovido) {
+    try { const it = subcarpetaPorRuta_(raiz, 'anteriores/' + CLAVE_BD_FUENTE_).getFiles(); while (it.hasNext()) { it.next(); anteriores++; } } catch (e) { anteriores = 0; }
+  } else if (fichero) {
+    if (hayFuente) { fichero.moveTo(subcarpetaPorRuta_(raiz, 'anteriores/' + fc.clave)); fichero.setName(prefijoFecha_(previa.subido) + ' ' + fichero.getName()); }
+    else {
+      fichero.moveTo(subcarpetaPorRuta_(raiz, 'listados/' + CLAVE_BD_FUENTE_));
+      /* Sus anteriores de antes (de cuando era el vigente de `alumnado-bd`) van con ella. */
+      try {
+        const viejas = subcarpetaPorRuta_(raiz, 'anteriores/' + fc.clave), nuevas = subcarpetaPorRuta_(raiz, 'anteriores/' + CLAVE_BD_FUENTE_), it = viejas.getFiles(), lista = [];
+        while (it.hasNext()) lista.push(it.next());
+        lista.forEach(function (f) { f.moveTo(nuevas); anteriores++; });
+      } catch (e) { /* se quedan donde estaban */ }
+    }
+  }
+  const c = entradaCatalogo_(CLAVE_BD_FUENTE_);
+  cambiarIndiceHechos_(raiz, function (ind) {
+    ind.listados = ind.listados.filter(function (e) { return !(e.clave === fc.clave && !e.variante); });
+    if (hayFuente || !fichero) return;
+    const nueva = JSON.parse(JSON.stringify(previa));
+    nueva.clave = CLAVE_BD_FUENTE_; nueva.titulo = c.titulo; nueva.ruta = 'listados/' + CLAVE_BD_FUENTE_ + '/' + previa.fichero; nueva.anteriores = anteriores; nueva.caducaDias = c.dias;
+    ind.listados.push(nueva);
+  });
+}
+
+/* El ALUMNADO-BD.json de la fuente de BD Alumnado, abierto, o null si no hay o no se lee (la ficha sale entonces solo con lo del Centro de datos). */
+function leerFuenteBd_(raiz, fc) {
+  const e = entradaFuenteBd_(leerIndice_(raiz), fc);
+  if (!e) return null;
+  try {
+    const bd = JSON.parse(bytesATexto_(ficheroDeEntrada_(e).getBlob().getBytes()));
+    return bd && Array.isArray(bd.campos) && Array.isArray(bd.alumnos) ? bd : null;
+  } catch (x) { return null; }
+}
+
+function valorVacioDeFicha_(v) { return v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0); }
+
+/* Completa con la fuente de BD Alumnado: cada campo suyo bien descrito que no esté ya en la ficha se añade con su dueño (BD Alumnado); a cada alumno, el dato vacío (o ausente) se rellena con el de BD si lo
+   trae; un valor del Centro de datos o de una entrega nunca se pisa; un alumno que solo está en el fichero de BD sale con lo que trae. `publicadas` y `campos` se amplían y `registros` y `orden`, también.
+   Devuelve solo cuentas: { alumnos, valores, campos, alumnosNuevos }. */
+function unirFuenteBd_(bd, publicadas, campos, registros, orden) {
+  const cuentas = { alumnos: 0, valores: 0, campos: 0, alumnosNuevos: 0 };
+  if (!bd) return cuentas;
+  const descritos = {};
+  bd.campos.forEach(function (c) {
+    if (!campoBienDescrito_(c)) return;
+    descritos[c.clave] = true;
+    if (publicadas[c.clave]) return;
+    const nuevo = { clave: c.clave, etiqueta: c.etiqueta, apartado: c.apartado, tipo: c.tipo };
+    if (c.tipo === 'tabla' && Array.isArray(c.columnas)) nuevo.columnas = c.columnas;
+    nuevo.dueno = APP_BD_ALUMNADO_;
+    publicadas[c.clave] = true; campos.push(nuevo); cuentas.campos++;
+  });
+  bd.alumnos.forEach(function (a) {
+    const id = a && typeof a.idEscolar === 'string' ? a.idEscolar.trim() : '';
+    if (!id) return;
+    const datos = a.datos && typeof a.datos === 'object' ? a.datos : {};
+    cuentas.alumnos++;
+    if (!registros[id]) {
+      const propios = {};
+      Object.keys(datos).forEach(function (k) { if (descritos[k] && !valorVacioDeFicha_(datos[k])) { propios[k] = datos[k]; cuentas.valores++; } });
+      registros[id] = { id: id, matriculado: !!a.matriculado, datos: propios, completo: false };
+      orden.push(id);
+      cuentas.alumnosNuevos++;
+      return;
+    }
+    const mios = registros[id].datos;
+    Object.keys(datos).forEach(function (k) {
+      if (!descritos[k] || valorVacioDeFicha_(datos[k]) || !valorVacioDeFicha_(mios[k])) return;
+      mios[k] = datos[k]; cuentas.valores++;
+    });
+  });
+  return cuentas;
+}
+
 function contenidoDeFicha_(o) { return JSON.stringify({ acuerdo: o.acuerdo, origen: o.origen, cursoAcademico: o.cursoAcademico, campos: o.campos, alumnos: o.alumnos }); }
 
-/* Primero el fichero, el índice al final. Hasta el relevo, el último de BD Alumnado baja a anteriores/ una última vez. */
+/* Primero el fichero, el índice al final. El de BD Alumnado ya se ha puesto como fuente (colocarFuenteBd_); si aun así hubiera uno ajeno, baja a anteriores/ como siempre. */
 function escribirFichaCompleta_(raiz, conj, objeto, indice) {
   const fc = conj.fichaCompleta;
   const previa = buscarEnIndice_(indice, fc.clave, '');
@@ -4263,14 +4367,15 @@ function escribirFichaCompleta_(raiz, conj, objeto, indice) {
   });
 }
 
-/* La tarea de la ficha completa de un conjunto, o null si no toca: hay entregas, hay una parte del curso de la ficha y lo hecho no es lo de ahora. */
+/* La tarea de la ficha completa de un conjunto, o null si no toca: hay una parte del curso de la ficha y lo hecho no es lo de ahora. Ya no espera a ninguna entrega (fila 189). */
 function tareaDeFichaCompleta_(indice, avance, conj) {
   if (!conj.fichaCompleta) return null;
   const entregas = entregasDeConjunto_(indice, conj);
-  if (!entregas.length) return null;
   const plan = planFicha_(indice, conj);
   if (!plan) return null;
-  const huellas = plan.partes.map(function (h) { return h.ruta + ':' + h.huella; }).concat(entregas.map(function (e) { return e.aplicacion + ':' + e.entrada.huella; })).join('|');
+  const bd = entradaFuenteBd_(indice, conj.fichaCompleta);
+  const huellas = plan.partes.map(function (h) { return h.ruta + ':' + h.huella; }).concat(entregas.map(function (e) { return e.aplicacion + ':' + e.entrada.huella; }))
+    .concat(bd ? ['bd:' + bd.huella] : []).join('|');
   const previa = buscarEnIndice_(indice, conj.fichaCompleta.clave, '');
   const hecha = avance.completa && avance.completa.huellas === huellas && avance.completa.version === conj.fichaCompleta.version && previa && previa.subidoPor === DUENO_CD_;
   return hecha ? null : { que: 'completa', conj: conj, plan: plan, huellas: huellas, entregas: entregas };
@@ -6357,7 +6462,7 @@ function ensayoPublicables_(raiz) {
 /* Cuántas tareas faltan por hacer en los conjuntos que publica la página, sin escribir nada (con el día de verdad). */
 function publicarQuedan_(raiz, conjuntos) {
   prestarDias_({});
-  return tareasDeHechos_(leerIndice_(raiz), leerAvance_(raiz), conjuntos).length;
+  return tareasDeHechos_(leerIndice_(raiz), leerAvance_(raiz), conjuntos, true).length;
 }
 
 /* Fila 126: los conjuntos que no tienen ensayo (contactos, ausencias…) y que la página también monta de verdad, con su turno, tras guardar un fichero. */
@@ -6369,7 +6474,7 @@ function conjuntosSueltos_() {
    (los que los miran, como las tutorías; y los contactos, que salen del personal). Sin escribir nada, con el día de verdad. */
 function momentoPlan_(raiz, lista) {
   prestarDias_({});
-  const indice = leerIndice_(raiz), avance = leerAvance_(raiz), tareas = tareasDeHechos_(indice, avance, lista), dentro = {};
+  const indice = leerIndice_(raiz), avance = leerAvance_(raiz), tareas = tareasDeHechos_(indice, avance, lista, true), dentro = {};
   tareas.forEach(function (t) { dentro[t.conj.conjunto] = true; });
   /* Los que salen de otros solo cuentan si tienen algo de lo que salir (listados propios o partes ya hechas): unas tutorías sin PDF no se preparan. */
   const conDatos = function (c) { return c.deContactos || (indice.hechos || []).some(function (h) { return h.conjunto === c.conjunto; }) || (fuentesNecesarias_(indice, avance, c) || []).length > 0; };
@@ -6401,12 +6506,12 @@ function publicarPaso_(raiz, conjuntos) {
     const avance = leerAvance_(raiz);
     if (avance.enMarcha && new Date().getTime() - avance.enMarcha < HECHOS_EXCLUSIVA_MS_) return { quedan: true, ocupada: true, restan: [] };
     quitarLeidoViejo_(raiz, leerIndice_(raiz), avance);
-    const indice = leerIndice_(raiz), tareas = tareasDeHechos_(indice, avance, conjuntos);
+    const indice = leerIndice_(raiz), tareas = tareasDeHechos_(indice, avance, conjuntos, true);
     if (!tareas.length) return { quedan: false, ocupada: false, restan: [] };
     hacerTareaHechos_(raiz, tareas[0], indice, avance, {}, new Date().getTime() + ENSAYO_TOPE_MS_);
     avance.ultima = ahoraMadrid_();
     escribirAvance_(raiz, avance);
-    const quedan = tareasDeHechos_(leerIndice_(raiz), avance, conjuntos), restan = [];
+    const quedan = tareasDeHechos_(leerIndice_(raiz), avance, conjuntos, true), restan = [];
     quedan.forEach(function (q) { if (restan.indexOf(q.conj.conjunto) === -1) restan.push(q.conj.conjunto); });
     if (!quedan.length) escribirEstadoHechos_(raiz);
     return { quedan: quedan.length > 0, ocupada: false, restan: restan, siguiente: quedan.length ? quedan[0].que + ':' + (quedan[0].ruta || quedan[0].k || quedan[0].conj.conjunto) : '' };
@@ -7105,8 +7210,8 @@ function claveDeMontajeBase_(conj, parte, partes, indice, avance, necesarias) {
   return conj.versionMontador + '|' + (parte.anio ? '' : partes.map(function (p) { return p.cursoEscolar; }).join(','));
 }
 
-/* Todo lo que falta por hacer, sin abrir ningún fichero grande. Cada tarea: { que: 'leer' | 'quitar' | 'montar', conj, ... }. Con `soloConj` (el ensayo de la página nueva, filas 46 y 47; un nombre o una lista): solo esos conjuntos y sin su ficha completa. */
-function tareasDeHechos_(indice, avance, soloConj) {
+/* Todo lo que falta por hacer, sin abrir ningún fichero grande. Cada tarea: { que: 'leer' | 'quitar' | 'montar', conj, ... }. Con `soloConj` (el ensayo de la página nueva, filas 46 y 47; un nombre o una lista): solo esos conjuntos y sin su ficha completa, salvo con `conFicha` (la publicación de la página, fila 189). */
+function tareasDeHechos_(indice, avance, soloConj, conFicha) {
   const tareas = [];
   if (indice.ocupado) return tareas;
   const guardadas = leerCorrecciones_(carpetaDatos_());   // fila 127: lo corregido, leído una vez; la clave de montaje y el montaje ven lo mismo
@@ -7134,7 +7239,7 @@ function tareasDeHechos_(indice, avance, soloConj) {
       }
     });
     /* La ficha completa, cuando ya está todo lo demás de este conjunto al día. */
-    if (!soloConj && tareas.length === antesDeConj) { const f = tareaDeFichaCompleta_(indice, avance, conj); if (f) tareas.push(f); }
+    if ((!soloConj || conFicha) && tareas.length === antesDeConj) { const f = tareaDeFichaCompleta_(indice, avance, conj); if (f) tareas.push(f); }
   });
   return tareas;
 }
@@ -8050,7 +8155,7 @@ const COMPROBACIONES_ = [
   { id: 'censo-cruce', fila: 17, que: 'Cuántas fichas trae el censo NEAE, cuántas se han asignado y si trae cada nivel', funcion: 'cmpCensoCruce_' },
   { id: 'censo-una-ficha', fila: 17, que: 'Ningún alumno tiene dos fichas del censo y ninguna ficha está en dos alumnos', funcion: 'cmpCensoUnaFicha_' },
   { id: 'entregas', fila: 18, que: 'Cuánto hace de la última entrega de las aplicaciones y qué se aceptó de ella', funcion: 'cmpEntregas_' },
-  { id: 'ficha-completa', fila: 18, que: 'La ficha completa existe, es del acuerdo 2 y no repite a nadie; antes del relevo no se genera', funcion: 'cmpFichaCompleta_' },
+  { id: 'ficha-completa', fila: 18, que: 'La ficha completa existe, es del acuerdo 2 y no repite a nadie; desde la fila 189 la hace el Centro de datos sin esperar a ninguna entrega', funcion: 'cmpFichaCompleta_' },
   { id: 'admision-por-nivel', fila: 19, que: 'Cuántas entradas hay de admisión, planificación y matrícula provisional por curso, y cuántos ficheros esperan por no saberse su nivel', funcion: 'cmpAdmisionPorNivel_' },
   { id: 'personal-cruce', fila: 11, que: 'Cuántos listados, filas y personas hay en el personal, cuántos son docentes y cuántos no, y qué columnas no se conocen', funcion: 'cmpPersonalCruce_' },
   { id: 'personal-una-ficha', fila: 11, que: 'Cada fila con nombre de los listados del personal está en una sola ficha o en un solo aviso', funcion: 'cmpPersonalUnaFicha_' },
@@ -8104,10 +8209,10 @@ const COMPROBACIONES_ = [
   { id: 'comprob-ilegibles', fila: 110, que: 'Cuántos ficheros de comprobaciones estropeados se han apartado en _interno (comprobaciones-ilegible-…); solo cifras, nunca mal: no hay nada que arreglar', funcion: 'cmpComprobIlegibles_' },
   { id: 'json-ilegibles', fila: 115, que: 'Cuántos ficheros JSON de la carpeta no se pueden leer (bien si 0) y cuántos de ellos solo tienen restos detrás del JSON entero', funcion: 'cmpJsonIlegibles_' }, { id: 'registro-apartado', fila: 180, que: 'Cuántos historiales de subidas estropeados se han apartado en _interno (registro-ilegible-…) y si el de ahora se puede leer; solo cifras, nunca mal: no hay nada que arreglar', funcion: 'cmpRegistroApartado_' },
   { id: 'listados', fila: 14, que: 'Cuántas entradas tiene cada listado y cuántas se han quedado viejas', funcion: 'cmpListados_' }
-].concat(COMPROBACIONES_CORRECCIONES_, COMPROBACIONES_INSTRUCCIONES_, COMPROBACIONES_PROFESORADO_, COMPROBACIONES_HORARIO_, COMPROBACIONES_CENTRO2ID_, COMPROBACIONES_SOLICITUDES_, COMPROBACIONES_FICHAJES_, COMPROBACIONES_CONSULTAR_, COMPROBACIONES_LISTADOS_);
+].concat(COMPROBACIONES_FICHA_BD_, COMPROBACIONES_CORRECCIONES_, COMPROBACIONES_INSTRUCCIONES_, COMPROBACIONES_PROFESORADO_, COMPROBACIONES_HORARIO_, COMPROBACIONES_CENTRO2ID_, COMPROBACIONES_SOLICITUDES_, COMPROBACIONES_FICHAJES_, COMPROBACIONES_CONSULTAR_, COMPROBACIONES_LISTADOS_);
 function cmpFuncion_(nombre) {
   return { cmpCentro2Identificacion_: cmpCentro2Identificacion_, cmpSolicitudesLectura_: cmpSolicitudesLectura_, cmpFichajesLectura_: cmpFichajesLectura_, cmpFichajesSuma_: cmpFichajesSuma_, cmpSolicitudesUnaFicha_: cmpSolicitudesUnaFicha_, cmpProfesoradoLectura_: cmpProfesoradoLectura_, cmpProfesoradoAlumnos_: cmpProfesoradoAlumnos_, cmpHorarioLectura_: cmpHorarioLectura_, cmpHorarioDias_: cmpHorarioDias_, cmpHorarioAvisos_: cmpHorarioAvisos_, cmpInstrucciones_: cmpInstrucciones_, cmpCorreccionesCruce_: cmpCorreccionesCruce_, cmpCorreccionesAplicadas_: cmpCorreccionesAplicadas_, cmpEnsayoFichaIgual_: cmpEnsayoFichaIgual_, cmpEnsayoPersonalIgual_: cmpEnsayoPersonalIgual_, cmpEnsayoTutoriasIgual_: cmpEnsayoTutoriasIgual_, cmpEnsayoConsejoIgual_: cmpEnsayoConsejoIgual_, cmpEnsayoLibrosIgual_: cmpEnsayoLibrosIgual_, cmpEnsayoEmpresasIgual_: cmpEnsayoEmpresasIgual_, cmpEnsayoAdministracionesIgual_: cmpEnsayoAdministracionesIgual_, cmpEnsayoCargosIgual_: cmpEnsayoCargosIgual_, cmpPaginaResponde_: cmpPaginaResponde_, cmpQuienMonta_: cmpQuienMonta_, cmpIdsRellenos_: cmpIdsRellenos_, cmpComprobIlegibles_: cmpComprobIlegibles_, cmpRegistroApartado_: cmpRegistroApartado_, cmpLibrosLectura_: cmpLibrosLectura_, cmpAusenciasLectura_: cmpAusenciasLectura_, cmpAusenciasUnaFicha_: cmpAusenciasUnaFicha_, cmpLibrosUnaFicha_: cmpLibrosUnaFicha_, cmpSubidasTemporales_: cmpSubidasTemporales_, cmpRecibidosPendientes_: cmpRecibidosPendientes_, cmpDiagnosticoLimpio_: cmpDiagnosticoLimpio_, cmpDiagnosticoEnvio_: cmpDiagnosticoEnvio_, cmpClaveGithub_: cmpClaveGithub_, cmpAntiguaSinPantalla_: cmpAntiguaSinPantalla_, cmpAvisosPantalla_: cmpAvisosPantalla_, cmpSoporteEnvio_: cmpSoporteEnvio_, cmpIndiceYCarpetas_: cmpIndiceYCarpetas_, cmpHechosPartes_: cmpHechosPartes_, cmpHechosIdUnico_: cmpHechosIdUnico_, cmpHechosCampos_: cmpHechosCampos_,
-    cmpJsonIlegibles_: cmpJsonIlegibles_, cmpConsultarPantalla_: cmpConsultarPantalla_, cmpConsultasGuardadas_: cmpConsultasGuardadas_, cmpConsultarCursoAnterior_: cmpConsultarCursoAnterior_, cmpConsultarSalida_: cmpConsultarSalida_, cmpListadosOrden_: cmpListadosOrden_, cmpHechosAvisos_: cmpHechosAvisos_, cmpHechosFuentes_: cmpHechosFuentes_, cmpTandas_: cmpTandas_, cmpEntradaSinRecoger_: cmpEntradaSinRecoger_, cmpHechosAlSubir_: cmpHechosAlSubir_, cmpTiempos_: cmpTiempos_, cmpMatriculaCruce_: cmpMatriculaCruce_, cmpMatriculaUnaFicha_: cmpMatriculaUnaFicha_, cmpMatriculaAulaEspecifica_: cmpMatriculaAulaEspecifica_, cmpCentro2Tablas_: cmpCentro2Tablas_, cmpExpedientesCruce_: cmpExpedientesCruce_, cmpHistoriaSinNegativos_: cmpHistoriaSinNegativos_, cmpCensoCruce_: cmpCensoCruce_, cmpEntregas_: cmpEntregas_, cmpFichaCompleta_: cmpFichaCompleta_, cmpCensoUnaFicha_: cmpCensoUnaFicha_, cmpSinClasificar_: cmpSinClasificar_, cmpListados_: cmpListados_, cmpAdmisionPorNivel_: cmpAdmisionPorNivel_, cmpPersonalCruce_: cmpPersonalCruce_, cmpPersonalUnaFicha_: cmpPersonalUnaFicha_, cmpTutoriasCruce_: cmpTutoriasCruce_, cmpTutoriasLectura_: cmpTutoriasLectura_, cmpTutoriasHoy_: cmpTutoriasHoy_, cmpTutoriasSobras_: cmpTutoriasSobras_, cmpConsejoCruce_: cmpConsejoCruce_, cmpConsejoUnaFicha_: cmpConsejoUnaFicha_, cmpConsejoHoy_: cmpConsejoHoy_, cmpEmpresasCruce_: cmpEmpresasCruce_, cmpEmpresasUnaFicha_: cmpEmpresasUnaFicha_, cmpAdministracionesCruce_: cmpAdministracionesCruce_, cmpAdministracionesUnaFicha_: cmpAdministracionesUnaFicha_, cmpCargosCruce_: cmpCargosCruce_, cmpCargosUnaFicha_: cmpCargosUnaFicha_, cmpCargosHoy_: cmpCargosHoy_, cmpContactosCruce_: cmpContactosCruce_, cmpContactosUnaFicha_: cmpContactosUnaFicha_, cmpFichaIgualQueBd_: cmpFichaIgualQueBd_, cmpFichaIgualClaves_: cmpFichaIgualClaves_, cmpSoporteBotonUnico_: cmpSoporteBotonUnico_, cmpListadosSinSolapes_: cmpListadosSinSolapes_ }[nombre];
+    cmpFichaSinPerdidas_: cmpFichaSinPerdidas_, cmpJsonIlegibles_: cmpJsonIlegibles_, cmpConsultarPantalla_: cmpConsultarPantalla_, cmpConsultasGuardadas_: cmpConsultasGuardadas_, cmpConsultarCursoAnterior_: cmpConsultarCursoAnterior_, cmpConsultarSalida_: cmpConsultarSalida_, cmpListadosOrden_: cmpListadosOrden_, cmpHechosAvisos_: cmpHechosAvisos_, cmpHechosFuentes_: cmpHechosFuentes_, cmpTandas_: cmpTandas_, cmpEntradaSinRecoger_: cmpEntradaSinRecoger_, cmpHechosAlSubir_: cmpHechosAlSubir_, cmpTiempos_: cmpTiempos_, cmpMatriculaCruce_: cmpMatriculaCruce_, cmpMatriculaUnaFicha_: cmpMatriculaUnaFicha_, cmpMatriculaAulaEspecifica_: cmpMatriculaAulaEspecifica_, cmpCentro2Tablas_: cmpCentro2Tablas_, cmpExpedientesCruce_: cmpExpedientesCruce_, cmpHistoriaSinNegativos_: cmpHistoriaSinNegativos_, cmpCensoCruce_: cmpCensoCruce_, cmpEntregas_: cmpEntregas_, cmpFichaCompleta_: cmpFichaCompleta_, cmpCensoUnaFicha_: cmpCensoUnaFicha_, cmpSinClasificar_: cmpSinClasificar_, cmpListados_: cmpListados_, cmpAdmisionPorNivel_: cmpAdmisionPorNivel_, cmpPersonalCruce_: cmpPersonalCruce_, cmpPersonalUnaFicha_: cmpPersonalUnaFicha_, cmpTutoriasCruce_: cmpTutoriasCruce_, cmpTutoriasLectura_: cmpTutoriasLectura_, cmpTutoriasHoy_: cmpTutoriasHoy_, cmpTutoriasSobras_: cmpTutoriasSobras_, cmpConsejoCruce_: cmpConsejoCruce_, cmpConsejoUnaFicha_: cmpConsejoUnaFicha_, cmpConsejoHoy_: cmpConsejoHoy_, cmpEmpresasCruce_: cmpEmpresasCruce_, cmpEmpresasUnaFicha_: cmpEmpresasUnaFicha_, cmpAdministracionesCruce_: cmpAdministracionesCruce_, cmpAdministracionesUnaFicha_: cmpAdministracionesUnaFicha_, cmpCargosCruce_: cmpCargosCruce_, cmpCargosUnaFicha_: cmpCargosUnaFicha_, cmpCargosHoy_: cmpCargosHoy_, cmpContactosCruce_: cmpContactosCruce_, cmpContactosUnaFicha_: cmpContactosUnaFicha_, cmpFichaIgualQueBd_: cmpFichaIgualQueBd_, cmpFichaIgualClaves_: cmpFichaIgualClaves_, cmpSoporteBotonUnico_: cmpSoporteBotonUnico_, cmpListadosSinSolapes_: cmpListadosSinSolapes_ }[nombre];
 }
 /* Los ids de todos los ficheros (no borrados) de una carpeta y de sus hijas. */
 function cmpIdsDeFicheros_(carpeta, ids) {
@@ -8942,7 +9047,7 @@ const CMPF_CLAVES_CENTRO_ = ['apellido1', 'apellido2', 'nombre', 'alumno', 'sexo
   'primariaAnoPrimero', 'primariaAnoSexto', 'primariaPendientes', 'primariaArrastradas', 'primariaRepeticiones', 'secundariaAnos', 'centrosSecundaria', 'centroProcedencia'];
 const CMPF_CLAVES_BRUTO_ = ['matriculaNivel', 'matriculaCeldas', 'repetiaAnteriorBruto', 'primariaExpediente', 'primariaCompleto', 'primariaCentro', 'secundariaExpediente',
   'secundariaSuspensosAnterior', 'secundariaTrayectoria', 'secundariaNotas', 'censoNeae', 'censoNecesidades', 'censoMedidas', 'censoLocalizado'];
-const CMPF_HUELLAS_ = ['ficha-igual-que-bd', 'ficha-igual-claves'];
+const CMPF_HUELLAS_ = ['ficha-igual-que-bd', 'ficha-igual-claves', 'ficha-sin-perdidas'];
 
 /*** ---------------- Igualar un valor antes de compararlo: las mismas reglas que BD Alumnado ---------------- */
 
@@ -9014,19 +9119,20 @@ function cmpfFilas_(canon) { try { const a = JSON.parse(canon); return Array.isA
 
 /* Las huellas de lo que se compara: el fichero de BD Alumnado y todas las partes del alumnado. Si cambia cualquiera, las dos comprobaciones quedan debidas (esDebida_). */
 function cmpHuellasFicha_(indice) {
-  const bd = buscarEnIndice_(indice, 'alumnado-bd', '');
+  const bd = buscarEnIndice_(indice, 'alumnado-bd-de-bd', '') || buscarEnIndice_(indice, 'alumnado-bd', '');
   const partes = (indice.hechos || []).filter(function (h) { return h.conjunto === 'alumnado'; }).map(function (h) { return h.ruta + ':' + h.huella; }).sort();
   return (bd ? bd.huella : '-') + '|' + partes.join(',');
 }
 
 /*** ---------------- Lo que se compara ---------------- */
 
-/* El fichero de BD Alumnado y la parte `actuales` de su curso, abiertos una sola vez por pasada. { sin: true } si no hay nada que comparar (no hay fichero, ya lo genera el Centro de datos o no hay parte de ese curso). */
+/* El fichero de BD Alumnado y la parte `actuales` de su curso, abiertos una sola vez por pasada. { sin: true } si no hay nada que comparar (no hay fichero de BD Alumnado o no hay parte de ese curso). */
 function cmpFichaLeer_(ctx) {
   if (ctx.cache['ficha-bd'] !== undefined) return ctx.cache['ficha-bd'];
   let r = { sin: true };
-  const e = buscarEnIndice_(ctx.indice, 'alumnado-bd', '');
-  if (e && e.subidoPor !== DUENO_CD_ && !ctx.avance.relevo) {
+  /* Desde la fila 189 el fichero de BD Alumnado es una fuente (`alumnado-bd-de-bd`); antes era el vigente de `alumnado-bd`. */
+  const e = buscarEnIndice_(ctx.indice, 'alumnado-bd-de-bd', '') || buscarEnIndice_(ctx.indice, 'alumnado-bd', '');
+  if (e && e.subidoPor !== DUENO_CD_) {
     let bd = null;
     try { bd = JSON.parse(bytesATexto_(ficheroDeEntrada_(e).getBlob().getBytes())); } catch (x) { bd = null; }
     if (bd && Array.isArray(bd.alumnos)) {
@@ -9164,6 +9270,42 @@ function cmpFichaIgualClaves_(ctx) {
   });
   R.clavesQueFaltan.forEach(function (k) { poner('falta-', k, 1); });
   return { estado: 'dato', cifras: cifras, huellas: huellas };
+}
+
+/*** ---------------- Fila 189: la ficha completa no pierde nada de lo de BD Alumnado ---------------- */
+
+/* `ficha-sin-perdidas`: abre la ficha completa del Centro de datos y la última de BD Alumnado (la fuente) y cuenta, sin decir ningún valor ni nombre: los alumnos de BD que no están, los campos de BD que no están y los
+   valores no vacíos de BD que faltan (donde el Centro de datos tiene un valor distinto, no es una pérdida: manda el suyo). `bien` si las tres cuentas son 0; `sin datos` si falta alguno de los dos ficheros. */
+function cmpFichaSinPerdidas_(ctx) {
+  const e = buscarEnIndice_(ctx.indice, CLAVE_BD_FUENTE_, ''), f = buscarEnIndice_(ctx.indice, 'alumnado-bd', ''), huellas = cmpHuellasFicha_(ctx.indice);
+  if (!e || !f || f.subidoPor !== DUENO_CD_) return { estado: 'sin datos', cifras: { 'hay-fuente-de-bd': !!e, 'hay-ficha': !!f && f.subidoPor === DUENO_CD_ }, huellas: huellas };
+  let bd = null, ficha = null;
+  try {
+    bd = JSON.parse(bytesATexto_(ficheroDeEntrada_(e).getBlob().getBytes()));
+    ficha = JSON.parse(bytesATexto_(ficheroDeEntrada_(f).getBlob().getBytes()));
+  } catch (x) { return { estado: 'mal', cifras: { 'se-puede-leer': false }, huellas: huellas }; }
+  if (!bd || !ficha || !Array.isArray(bd.alumnos) || !Array.isArray(bd.campos) || !Array.isArray(ficha.alumnos) || !Array.isArray(ficha.campos)) return { estado: 'mal', cifras: { 'se-puede-leer': false }, huellas: huellas };
+  const enFicha = {}, clavesFicha = {};
+  ficha.alumnos.forEach(function (a) { enFicha[a.idEscolar] = a; });
+  ficha.campos.forEach(function (c) { clavesFicha[c.clave] = true; });
+  const descritos = {};
+  let camposQueFaltan = 0;
+  bd.campos.forEach(function (c) { if (campoBienDescrito_(c)) { descritos[c.clave] = true; if (!clavesFicha[c.clave]) camposQueFaltan++; } });
+  let alumnosQueFaltan = 0, valoresQueFaltan = 0, valores = 0;
+  bd.alumnos.forEach(function (a) {
+    const id = a && typeof a.idEscolar === 'string' ? a.idEscolar.trim() : '';
+    if (!id) return;
+    const mio = enFicha[id];
+    if (!mio) { alumnosQueFaltan++; return; }
+    Object.keys(a.datos || {}).forEach(function (k) {
+      if (!descritos[k] || valorVacioDeFicha_(a.datos[k])) return;
+      valores++;
+      if (valorVacioDeFicha_((mio.datos || {})[k])) valoresQueFaltan++;
+    });
+  });
+  const mal = alumnosQueFaltan || camposQueFaltan || valoresQueFaltan;
+  return { estado: mal ? 'mal' : 'bien', cifras: { 'alumnos-de-bd': bd.alumnos.length, 'alumnos-ficha': ficha.alumnos.length, 'alumnos-de-bd-que-faltan': alumnosQueFaltan, 'campos-de-bd-que-faltan': camposQueFaltan,
+    'valores-de-bd': valores, 'valores-de-bd-que-faltan': valoresQueFaltan }, huellas: huellas };
 }
 
 /* ==== DiagnosticoCampos.gs ==== */
