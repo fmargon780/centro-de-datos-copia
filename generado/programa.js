@@ -1,6 +1,6 @@
 /* Generado por pagina/construir.mjs a partir de la aplicación de hoy. No se edita a mano. */
 /* ==== Version.gs ==== */
-const VERSION_CD = 'CD v88';
+const VERSION_CD = 'CD v89';
 /* El lanzador más viejo con el que este programa funciona. Igual que lanzadorMinimo de manifiesto.json (lo vigila una prueba). */
 const LANZADOR_MINIMO = 2;
 
@@ -585,6 +585,260 @@ function huella_(bytes) {
 /* 1240 → «1.240» */
 function numeroLegible_(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
 
+/* ==== Cuaderno.gs ==== */
+/* El cuaderno de notas de Jefatura (fila 20 de BD Alumnado). Es un libro de Excel (.xlsx, un zip de ficheros XML) con una hoja «EV <curso> ESO» por curso de 1º a 4º, que Jefatura rehace cada año.
+   Se guarda tal como llegó. Aquí solo se abre para mirarlo: el zip se lee sin librerías (con el mismo «inflate» del lector de PDF) y las notas salen de las hojas EV con la regla de BD Alumnado
+   (referencia/bd-alumnado/Codigo.gs, `leerNotas` y `notaDeAlumno_`). Los bytes de Apps Script vienen con signo: siempre `& 255`. */
+
+function u16Zip_(b, i) { return (b[i] & 255) | ((b[i + 1] & 255) << 8); }
+function u32Zip_(b, i) { return (b[i] & 255) + (b[i + 1] & 255) * 256 + (b[i + 2] & 255) * 65536 + (b[i + 3] & 255) * 16777216; }
+
+/* Las entradas de un zip, por su directorio central: { nombre: { metodo, tam, local } }. Null si no es un zip. */
+function zipEntradas_(b) {
+  if (!b || b.length < 22) return null;
+  let fin = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 65535); i--) {
+    if ((b[i] & 255) === 0x50 && (b[i + 1] & 255) === 0x4b && (b[i + 2] & 255) === 5 && (b[i + 3] & 255) === 6) { fin = i; break; }
+  }
+  if (fin === -1) return null;
+  const n = u16Zip_(b, fin + 10);
+  let p = u32Zip_(b, fin + 16);
+  const e = {};
+  for (let k = 0; k < n; k++) {
+    if (p + 46 > b.length || u32Zip_(b, p) !== 0x02014b50) return null;
+    const largo = u16Zip_(b, p + 28);
+    let nombre = '';
+    for (let i = 0; i < largo; i++) nombre += String.fromCharCode(b[p + 46 + i] & 255);
+    e[nombre] = { metodo: u16Zip_(b, p + 10), tam: u32Zip_(b, p + 20), local: u32Zip_(b, p + 42) };
+    p += 46 + largo + u16Zip_(b, p + 30) + u16Zip_(b, p + 32);
+  }
+  return e;
+}
+
+/* Lo que hay dentro de una entrada del zip, como lista de bytes (sin comprimir o con «deflate»). */
+function zipLeer_(b, entrada) {
+  const p = entrada.local;
+  if (u32Zip_(b, p) !== 0x04034b50) throw new Error('zip');
+  const ini = p + 30 + u16Zip_(b, p + 26) + u16Zip_(b, p + 28);
+  const datos = [];
+  for (let i = 0; i < entrada.tam; i++) datos.push(b[ini + i] & 255);
+  if (entrada.metodo === 0) return datos;
+  if (entrada.metodo === 8) return pdfInflar_([0x78, 0x9c].concat(datos));   // «inflate» pide la cabecera de zlib; el zip trae el deflate a pelo
+  throw new Error('zip');
+}
+
+/* UTF-8 → texto, a trozos (un XML de hoja puede pasar de los megas). */
+function utf8ATexto_(bytes) {
+  const trozos = [];
+  let cur = [], i = 0;
+  while (i < bytes.length) {
+    const c = bytes[i++];
+    let cp = c;
+    if (c >= 0xf0) { cp = ((c & 7) << 18) | ((bytes[i++] & 63) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63); }
+    else if (c >= 0xe0) { cp = ((c & 15) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63); }
+    else if (c >= 0xc0) { cp = ((c & 31) << 6) | (bytes[i++] & 63); }
+    if (cp > 0xffff) { cp -= 0x10000; cur.push(0xd800 + (cp >> 10), 0xdc00 + (cp & 1023)); } else cur.push(cp);
+    if (cur.length >= 4096) { trozos.push(String.fromCharCode.apply(null, cur)); cur = []; }
+  }
+  trozos.push(String.fromCharCode.apply(null, cur));
+  const t = trozos.join('');
+  return t.charCodeAt(0) === 0xFEFF ? t.slice(1) : t;
+}
+
+function xmlTexto_(s) {
+  return String(s).replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, function (m, e) {
+    if (e === 'amp') return '&'; if (e === 'lt') return '<'; if (e === 'gt') return '>'; if (e === 'quot') return '"'; if (e === 'apos') return "'";
+    return String.fromCodePoint(e.charAt(1) === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+  });
+}
+
+function xmlAtributo_(tag, nombre) {
+  const m = new RegExp('(?:^|\\s)' + nombre + '="([^"]*)"').exec(tag);
+  return m ? xmlTexto_(m[1]) : '';
+}
+
+function xmlDeEntrada_(b, entradas, nombre) {
+  return entradas[nombre] ? utf8ATexto_(zipLeer_(b, entradas[nombre])) : null;
+}
+
+/* Las hojas del libro, en su orden: [{ nombre, ruta }]. Solo abre workbook.xml y sus rels. */
+function xlsxHojas_(b, entradas) {
+  const libro = xmlDeEntrada_(b, entradas, 'xl/workbook.xml');
+  if (libro === null) return [];
+  const rels = {}, relsXml = xmlDeEntrada_(b, entradas, 'xl/_rels/workbook.xml.rels') || '';
+  const reRel = /<Relationship\b([^>]*?)\/?>/g;
+  let m;
+  while ((m = reRel.exec(relsXml))) {
+    const t = xmlAtributo_(m[1], 'Target');
+    rels[xmlAtributo_(m[1], 'Id')] = t.charAt(0) === '/' ? t.slice(1) : 'xl/' + t;
+  }
+  const hojas = [], reHoja = /<sheet\b([^>]*?)\/?>/g;
+  while ((m = reHoja.exec(libro))) hojas.push({ nombre: xmlAtributo_(m[1], 'name'), ruta: rels[xmlAtributo_(m[1], 'r:id')] || '' });
+  return hojas;
+}
+
+function xlsxCadenas_(xml) {
+  const salida = [], re = /<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const sinFonetica = (m[1] || '').replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
+    let t = '', q;
+    const r2 = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+    while ((q = r2.exec(sinFonetica))) t += q[1];
+    salida.push(xmlTexto_(t));
+  }
+  return salida;
+}
+
+/* «AB12» → 27 (la columna, desde 0). */
+function columnaDeCelda_(ref) {
+  const m = /^([A-Za-z]+)/.exec(ref);
+  let n = 0;
+  if (!m) return 0;
+  for (let i = 0; i < m[1].length; i++) n = n * 26 + (m[1].toUpperCase().charCodeAt(i) - 64);
+  return n - 1;
+}
+
+/* Las filas de una hoja: lista de listas, con '' en las casillas vacías. Los números salen como números y lo demás como texto. */
+function xlsxFilas_(xml, cadenas) {
+  const filas = [], reFila = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
+  let m, siguiente = 0;
+  while ((m = reFila.exec(xml))) {
+    const r = parseInt(xmlAtributo_(m[1], 'r'), 10), nf = r ? r - 1 : siguiente;
+    siguiente = nf + 1;
+    const fila = [], reC = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+    let c, sigC = 0;
+    while ((c = reC.exec(m[2] || ''))) {
+      const ref = xmlAtributo_(c[1], 'r'), col = ref ? columnaDeCelda_(ref) : sigC;
+      sigC = col + 1;
+      const tipo = xmlAtributo_(c[1], 't'), cuerpo = c[2] || '', mv = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(cuerpo);
+      let v = '';
+      if (tipo === 'inlineStr') { const r2 = /<t\b[^>]*>([\s\S]*?)<\/t>/g; let q; while ((q = r2.exec(cuerpo))) v += xmlTexto_(q[1]); }
+      else if (mv) {
+        const crudo = xmlTexto_(mv[1]);
+        if (tipo === 's') v = cadenas[parseInt(crudo, 10)] || '';
+        else if (tipo === 'str' || tipo === 'e') v = crudo;
+        else if (tipo === 'b') v = crudo === '1' ? 'VERDADERO' : 'FALSO';
+        else { const n = Number(crudo); v = crudo.trim() === '' || isNaN(n) ? crudo : n; }
+      }
+      while (fila.length < col) fila.push('');
+      fila[col] = v;
+    }
+    while (filas.length < nf) filas.push([]);
+    filas[nf] = fila;
+  }
+  return filas;
+}
+
+/* El nivel de una hoja «EV 2º ESO» → '2º'; '' si no es una hoja de notas. */
+function nivelDeHojaEv_(nombre) {
+  const m = /^\s*EV\s+([1-4])\s*[º°o]?\s*ESO\s*$/i.exec(String(nombre));
+  return m ? m[1] + 'º' : '';
+}
+
+/* ¿Es el cuaderno de notas? Un libro de Excel con alguna hoja «EV … ESO». */
+function esCuadernoNotas_(bytes) {
+  try {
+    const e = zipEntradas_(bytes);
+    if (!e || !e['xl/workbook.xml']) return false;
+    return xlsxHojas_(bytes, e).some(function (h) { return !!nivelDeHojaEv_(h.nombre); });
+  } catch (x) { return false; }
+}
+
+/* Las notas de una hoja EV (como `leerNotas` de BD Alumnado): por alumno, `n` el nombre, `s` cuántas suspendió (la columna «Suspensos»; si no es un número, las contadas) y `t` las notas
+   de las materias del curso: [materia, nota]. Las columnas «… 1º» a «… 4º» son pendientes de cursos anteriores y no entran. Null si no hay columna «Suspensos». */
+function leerNotasHoja_(valores) {
+  if (!valores.length) return null;
+  const cab = valores[0].map(function (v) { return String(v === null || v === undefined ? '' : v).trim(); });
+  let iSus = -1;
+  for (let c = 0; c < cab.length; c++) { if (normalizarAlumno_(cab[c]).indexOf('suspensos') === 0) { iSus = c; break; } }
+  if (iSus === -1) return null;
+  let fin = iSus;
+  for (let c = 2; c < iSus; c++) { if (/\s[1-4]º$/.test(cab[c])) { fin = c; break; } }
+  const alumnos = [];
+  for (let f = 1; f < valores.length; f++) {
+    const fila = valores[f], nombre = String(fila[0] === null || fila[0] === undefined ? '' : fila[0]).trim();
+    if (!nombre) continue;
+    let suspensas = 0;
+    const notas = [];
+    for (let c = 2; c < fin; c++) {
+      const v = fila[c];
+      if (esNumeroHecho_(v) && aNumeroHecho_(v) < 5) suspensas++;
+      if (cab[c] && v !== '' && v !== null && v !== undefined) notas.push([cab[c], esNumeroHecho_(v) ? aNumeroHecho_(v) : String(v).trim()]);
+    }
+    alumnos.push({ n: nombre, s: esNumeroHecho_(fila[iSus]) ? aNumeroHecho_(fila[iSus]) : suspensas, t: notas });
+  }
+  return alumnos;
+}
+
+/* Abre el cuaderno: { lector, clave, variante, huella, hojas: { '1º': [alumnos] }, avisos: [frase] }. Las hojas que faltan o no se pueden leer dan su aviso (las frases de BD Alumnado). */
+function leerCuaderno_(bytes, fuente, huella, conj, entrada) {
+  const salida = { lector: fuente.versionLector, clave: fuente.clave, variante: entrada.variante || '', huella: huella, hojas: {}, avisos: [] };
+  const e = zipEntradas_(bytes);
+  if (!e) throw new Error('El cuaderno de notas no es un libro de Excel.');
+  const hojas = xlsxHojas_(bytes, e), cadenasXml = xmlDeEntrada_(bytes, e, 'xl/sharedStrings.xml');
+  const cadenas = cadenasXml === null ? [] : xlsxCadenas_(cadenasXml);
+  ['1º', '2º', '3º', '4º'].forEach(function (nivel) {
+    const hoja = hojas.filter(function (h) { return nivelDeHojaEv_(h.nombre) === nivel; })[0];
+    if (!hoja || !e[hoja.ruta]) { salida.avisos.push('Falta la pestaña de notas: no existe «EV ' + nivel + ' ESO» en el cuaderno.'); return; }
+    const alumnos = leerNotasHoja_(xlsxFilas_(xmlDeEntrada_(bytes, e, hoja.ruta), cadenas));
+    if (alumnos) salida.hojas[nivel] = alumnos;
+    else salida.avisos.push('Pestaña de notas ilegible: no encuentro la columna Suspensos en «EV ' + nivel + ' ESO».');
+  });
+  return salida;
+}
+
+/* Cuánto trae: { filas, resumen }. Las filas son los alumnos de todas las hojas EV. */
+function contarCuaderno_(c, bytes, tipo) {
+  if (tipo !== 'xlsx') return { filas: null, resumen: 'Fichero' };
+  const l = leerCuaderno_(bytes, { versionLector: 0, clave: c.clave }, '', null, {}), niveles = Object.keys(l.hojas);
+  const n = niveles.reduce(function (s, k) { return s + l.hojas[k].length; }, 0);
+  return { filas: n, resumen: numeroLegible_(n) + (n === 1 ? ' alumno' : ' alumnos') + ' en ' + niveles.length + (niveles.length === 1 ? ' hoja' : ' hojas') };
+}
+
+/* Lo leído, listo para cruzar: un mapa por nivel (nombre normalizado → alumno de la hoja) y los avisos del propio fichero. */
+function prepararCuaderno_(leido) {
+  const mapas = {};
+  Object.keys(leido.hojas).forEach(function (nivel) {
+    const m = {};
+    leido.hojas[nivel].forEach(function (a) { const k = normalizarAlumno_(a.n); if (!Object.prototype.hasOwnProperty.call(m, k)) m[k] = a; });
+    mapas[nivel] = m;
+  });
+  return { mapas: mapas, avisos: (leido.avisos || []).map(function (d) { return { tipo: 'cuaderno-fichero', id: null, datos: { detalle: d } }; }) };
+}
+
+/* Un alumno en una hoja (`notaDeAlumno_` de BD Alumnado): por su nombre; si no está, por el mismo nombre de pila y apellidos que son el principio de los suyos, solo si hay UN candidato
+   (a algunos les falta el segundo apellido en el cuaderno). Devuelve { a, enLaHoja } (`enLaHoja` solo si no es el nombre exacto) o null. */
+function buscarEnHojaCuaderno_(mapa, nombre) {
+  if (!mapa) return null;
+  const k = normalizarAlumno_(nombre);
+  if (Object.prototype.hasOwnProperty.call(mapa, k)) return { a: mapa[k], enLaHoja: '' };
+  const coma = k.indexOf(', ');
+  if (coma === -1) return null;
+  const apellidos = k.substring(0, coma), pila = k.substring(coma + 2);
+  if (!apellidos || !pila) return null;
+  let encontrado = null, cuantos = 0;
+  Object.keys(mapa).forEach(function (q) {
+    const c = q.indexOf(', ');
+    if (c === -1 || q.substring(c + 2) !== pila) return;
+    const corto = q.substring(0, c);
+    if (!corto || apellidos.indexOf(corto + ' ') !== 0) return;
+    cuantos++; encontrado = { a: mapa[q], enLaHoja: mapa[q].n };
+  });
+  return cuantos === 1 ? encontrado : null;
+}
+
+/* Las claves de la ficha de un alumno a partir del cuaderno del curso pasado. `nivelPasado` es el curso del año pasado ('2º'); lo que no se sabe va ausente: sin esa hoja no hay dato, y con
+   hoja y sin el alumno, `enCuadernoAnterior` es falso. Devuelve { claves, aviso } o null. */
+function clavesDeCuaderno_(cuad, nivelPasado, nombre) {
+  if (!cuad || !cuad.mapas[nivelPasado]) return null;
+  const r = buscarEnHojaCuaderno_(cuad.mapas[nivelPasado], nombre);
+  if (!r) return { claves: { enCuadernoAnterior: false }, aviso: null };
+  const claves = { enCuadernoAnterior: true, suspensosAnteriorCuaderno: r.a.s };
+  if (r.a.t.length) claves.notasAnteriorCuaderno = r.a.t.map(function (x) { return { materia: x[0], nota: x[1] }; });
+  return { claves: claves, aviso: r.enLaHoja ? { tipo: 'cuaderno-nombre-incompleto', id: null, datos: { alumno: nombre, curso: nivelPasado, enLaHoja: r.enLaHoja } } : null };
+}
+
 /* ==== Catalogo.gs ==== */
 /* El catálogo de listados. Es una tabla de datos: añadir un listado es añadir una entrada aquí y una prueba.
    El orden es el del contrato (el de la tabla de la página).
@@ -653,6 +907,9 @@ const CATALOGO_ = [
      refiere» es la lista de sus profesores (`ambitoDeHorario_`): un PDF con otros profesores no sustituye al de todos. */
   { clave: 'horario-profesorado', titulo: 'Horario del profesorado (Séneca)', tipo: 'pdf', porContenido: true, usan: 'Más adelante', dias: 180, queEs: 'el horario del profesorado',
     nombre: ['horario del profesorado', 'horario_del_profesorado', 'horario-del-profesorado'], ficha: {}, cuenta: { modo: 'horario', uno: 'profesor', varios: 'profesores' } },
+  /* El cuaderno de notas de Jefatura (fila 20 de BD Alumnado, Cuaderno.gs): un libro de Excel con una hoja «EV <curso> ESO» por curso; se reconoce por esas hojas. El curso es el de las notas (el del nombre o el que se elige al soltarlo). */
+  { clave: 'cuaderno-notas', titulo: 'Cuaderno de notas', tipo: 'xlsx', usan: 'BD Alumnado', dias: 365, queEs: 'el cuaderno de notas', ficha: { curso: 'nombre' },
+    cuenta: { modo: 'cuaderno', uno: 'alumno', varios: 'alumnos' } },
   { clave: 'registro-entrada', titulo: 'Registro de entrada', tipo: 'csv', usan: 'Gestor de asuntos', dias: 7, siempre: true, queEs: 'un registro de entrada',
     columnas: ['Fecha de registro', 'Extracto', 'Remitente'], sinColumnas: ['Destinatario'], ficha: { curso: { fechas: 'Fecha de registro' } },
     cuenta: { modo: 'filas', uno: 'apunte', varios: 'apuntes' } },
@@ -768,6 +1025,12 @@ const COMPROBACIONES_SOLICITUDES_ = [
 const COMPROBACIONES_FICHAJES_ = [
   { id: 'fichajes-lectura', fila: 182, que: 'Cuántas líneas y personas hay en los fichajes de cada curso y que las líneas del fichero vigente están todas en la parte (cada una en su registro, con sus casillas)', funcion: 'cmpFichajesLectura_' },
   { id: 'fichajes-suma', fila: 182, que: 'Ningún día de una persona tiene líneas de dos ficheros distintos, y ningún identificador sale vacío o repetido dentro de una parte de fichajes', funcion: 'cmpFichajesSuma_' }
+];
+
+/* Las comprobaciones del cuaderno de notas (fila 20 de BD Alumnado); su código está en ComprobCuaderno.gs. */
+const COMPROBACIONES_CUADERNO_ = [
+  { id: 'cuaderno-lectura', fila: 20, que: 'Cuántas hojas y alumnos trae el cuaderno de notas que usa la ficha, cuántos avisos del fichero y cuántos alumnos llevan sus notas (solo cifras)', funcion: 'cmpCuadernoLectura_' },
+  { id: 'cuaderno-una-ficha', fila: 20, que: 'Quien está en el cuaderno lleva su número de suspensos, y quien no está no lleva ni suspensos ni notas (bien si 0 fichas mal; solo cifras)', funcion: 'cmpCuadernoUnaFicha_' }
 ];
 
 /* Fila 183 */
@@ -2071,19 +2334,22 @@ function colocarExpedientes_(raiz, topeMs) {
        cursoSupuesto,    el curso salió del desplegable de la página
        propuesta,        { ambito } si hay una apuesta para lo dudoso
        motivo,           frase llana para cuando falta algo o no se sabe qué es
-       tipo,             'pdf' | 'json' | 'csv' | 'otro'
+       tipo,             'pdf' | 'json' | 'csv' | 'xlsx' | 'otro'
        titulos }         títulos de columna normalizados de un CSV ([] en lo demás) */
 function reconocerFichero_(nombre, bytes, opciones) {
   opciones = opciones || {};
   const n = normalizarNombre_(nombre);
   const esPdf = bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+  /* Fila 20: un libro de Excel (zip) no se lee como texto. */
+  const esXlsx = !esPdf && bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && !!zipEntradas_(bytes);
   let texto = '', json = null, filas = [], titulos = [];
-  if (!esPdf) {
+  if (!esPdf && !esXlsx) {
     texto = bytesATexto_(bytes);
     if (/^\s*\{/.test(texto)) { try { json = JSON.parse(texto); } catch (e) { json = null; } }
   }
-  const tipo = esPdf ? 'pdf' : json ? 'json' : /\.(csv|txt)$/i.test(nombre) ? 'csv' : 'otro';
-  if (!esPdf && !json && tipo === 'csv') {
+  const tipo = esPdf ? 'pdf' : esXlsx ? 'xlsx' : json ? 'json' : /\.(csv|txt)$/i.test(nombre) ? 'csv' : 'otro';
+  if (esXlsx) { /* sin columnas */ }
+  else if (!esPdf && !json && tipo === 'csv') {
     filas = leerCsv_(texto, detectarSeparador_(texto));
     titulos = (filas[0] || []).map(normalizarTitulo_);
   } else if (!esPdf && !json) {
@@ -2092,9 +2358,10 @@ function reconocerFichero_(nombre, bytes, opciones) {
   const encajan = [];
   CATALOGO_.forEach(function (c) {
     if (c.alFinal || (c.soloNombre && !c.ademasPorColumnas)) return;
+    if (c.tipo === 'xlsx') { if (esXlsx && esCuadernoNotas_(bytes)) encajan.push(c); return; }
     if (c.tipo === 'pdf') { if (esPdf && (empiezaPor_(n, c.nombre) || (c.porContenido && esHorarioPdf_(bytes)))) encajan.push(c); return; }
     if (c.tipo === 'json') { if (json && (c.nombreRe ? c.nombreRe.test(n) : n === c.nombre[0]) && esJsonDe_(json, c.json)) encajan.push(c); return; }
-    if (esPdf || json) return;
+    if (esPdf || json || esXlsx) return;
     if (c.nombre && !c.ademasPorColumnas && !empiezaPor_(n, c.nombre)) return;
     if (!c.columnas.every(function (x) { return titulos.indexOf(normalizarTitulo_(x)) !== -1; })) return;
     if (c.algunaColumna && !c.algunaColumna.some(function (x) { return titulos.indexOf(normalizarTitulo_(x)) !== -1; })) return;
@@ -2150,6 +2417,7 @@ function contarListado_(c, bytes, tipo) {
   if (c.cuenta && c.cuenta.modo === 'ninguno') return { filas: null, resumen: 'Fichero PDF' };
   if (c.cuenta && c.cuenta.modo === 'ausencias') return contarAusencias_(c, bytes, tipo);
   if (c.cuenta && c.cuenta.modo === 'profesorado') return contarProfesorado_(c, bytes, tipo);
+  if (c.cuenta && c.cuenta.modo === 'cuaderno') return contarCuaderno_(c, bytes, tipo);
   if (c.cuenta && c.cuenta.modo === 'horario') return contarHorario_(c, bytes, tipo);
   if (c.soloNombre) {
     if (tipo !== 'csv') return { filas: null, resumen: tipo === 'pdf' ? 'Fichero PDF' : 'Fichero' };
@@ -2748,7 +3016,7 @@ function avisosDeIdsSinFichero_(raiz) {
 /* ==== Guardar.gs ==== */
 /* Guardar un listado: el fichero tal como llegó, el anterior a anteriores/, y el índice lo último.
    Un fichero solo sustituye a otro si las dos fichas coinciden en todo; si difieren en algo, se guardan los dos. */
-const MIME_POR_TIPO_ = { csv: 'text/csv', pdf: 'application/pdf', json: 'application/json', otro: 'application/octet-stream' };
+const MIME_POR_TIPO_ = { csv: 'text/csv', pdf: 'application/pdf', json: 'application/json', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', otro: 'application/octet-stream' };
 
 function nombreLimpio_(nombre) {
   const n = String(nombre).replace(/[\/\\\u0000-\u001f]/g, '').trim();
@@ -2836,7 +3104,7 @@ function guardarListado_(nombre, bytes, rec, quien, via, existente) {
       apuntar('guardado', m);
       return { estado: 'guardado', mensaje: m, clave: rec.clave, variante: rec.variante };
     }
-    const tipo = c.tipo === 'pdf' || c.tipo === 'json' || c.tipo === 'csv' ? c.tipo : rec.tipo;
+    const tipo = c.tipo === 'pdf' || c.tipo === 'json' || c.tipo === 'csv' || c.tipo === 'xlsx' ? c.tipo : rec.tipo;
     /* 1. Primero el fichero nuevo: si esto falla, no se ha tocado nada. */
     const destino = subcarpetaPorRuta_(raiz, rutaDeListado_('listados', rec.clave, rec.variante));
     let nuevo;
@@ -3385,6 +3653,11 @@ const CAMPOS_ALUMNADO_ = [
   { clave: 'censoNecesidades', etiqueta: 'NEAE (censo)', apartado: 'Apoyos', tipo: 'texto', historia: true, fuente: 'censo-neae' },
   { clave: 'censoMedidas', etiqueta: 'Medidas y recursos (censo)', apartado: 'Apoyos', tipo: 'texto', historia: true, fuente: 'censo-neae' },
   { clave: 'censoLocalizado', etiqueta: 'Cómo se localizó', apartado: 'Apoyos', tipo: 'texto', historia: true, fuente: 'censo-neae' },
+  /* Fila 20 de BD Alumnado: el cuaderno de notas de Jefatura del curso pasado (Cuaderno.gs). */
+  { clave: 'enCuadernoAnterior', etiqueta: 'Está en el cuaderno de notas del curso pasado', apartado: 'Historia', tipo: 'si-no', historia: true, fuente: 'cuaderno-notas' },
+  { clave: 'suspensosAnteriorCuaderno', etiqueta: 'Suspensos el año pasado (cuaderno de notas)', apartado: 'Historia', tipo: 'numero', historia: true, fuente: 'cuaderno-notas' },
+  { clave: 'notasAnteriorCuaderno', etiqueta: 'Notas del curso pasado (cuaderno de notas)', apartado: 'Historia', tipo: 'tabla', historia: true, fuente: 'cuaderno-notas',
+    columnas: [{ clave: 'materia', etiqueta: 'Materia' }, { clave: 'nota', etiqueta: 'Nota' }] },
   { clave: 'numPendientes', etiqueta: 'Nº pendientes', apartado: 'Historia', tipo: 'numero', calculado: 'numPendientes', fuente: 'matricula,expediente-primaria' },
   { clave: 'pendientes', etiqueta: 'Asignaturas pendientes', apartado: 'Historia', tipo: 'lista', calculado: 'pendientes', fuente: 'matricula,expediente-primaria' },
   { clave: 'telefono', etiqueta: 'Teléfono', apartado: 'Contacto', tipo: 'texto', col: ['Teléfono'] },
@@ -3535,14 +3808,16 @@ const CAMPOS_PROFESORADO_ALUMNOS_ = [
 /* Los conjuntos. fuentes: qué claves del catálogo lo alimentan, con qué lector (HechosLeer.gs) y su versión.
    Los nombres de lector y de montador son palabras: lectorDe_ y montadorDe_ (más abajo, en otros ficheros) los convierten en función. */
 const CONJUNTOS_ = [
-  { conjunto: 'alumnado', titulo: 'Alumnado', cuenta: 'alumnos', acuerdoHecho: ACUERDO_HECHO_, montador: 'alumnado', versionMontador: 5,
+  { conjunto: 'alumnado', titulo: 'Alumnado', cuenta: 'alumnos', acuerdoHecho: ACUERDO_HECHO_, montador: 'alumnado', versionMontador: 6,
     /* Quién puede entregar al conjunto y cómo se llama; y su ficha completa (el fichero que juntará partes y entregas). */
     entregas: ['bd-alumnado-ies'], aplicaciones: { 'bd-alumnado-ies': 'BD Alumnado' }, cambios: APPS_CON_CAMBIOS_,
     fichaCompleta: { clave: 'alumnado-bd', fichero: 'ALUMNADO-BD.json', acuerdo: 2, version: 2 },
     fuentes: [{ clave: 'alumnado', lector: 'regalum', versionLector: 2 }, { clave: 'matricula', lector: 'matricula', versionLector: 1, porCurso: true, esMatricula: true },
       { clave: 'expediente-primaria', lector: 'expedientePrimaria', versionLector: 1, porAlumno: true, soloActuales: true },
       { clave: 'expediente-secundaria', lector: 'expedienteSecundaria', versionLector: 1, porAlumno: true, soloActuales: true },
-      { clave: 'censo-neae', lector: 'censo', versionLector: 1, porCurso: true }], campos: CAMPOS_ALUMNADO_ },
+      { clave: 'censo-neae', lector: 'censo', versionLector: 1, porCurso: true },
+      /* Fila 20: el cuaderno es el del curso ANTERIOR al de la parte (`delAnterior`): las notas de 25-26 van en la ficha de 26-27. */
+      { clave: 'cuaderno-notas', lector: 'cuaderno', versionLector: 1, porCurso: true, delAnterior: true }], campos: CAMPOS_ALUMNADO_ },
   /* El personal (fila 11): una parte por cada curso con algún listado `personal`, sin `actuales` ni `antiguos`, sin entregas ni ficha completa. `porCursos`: sus fuentes son
      todos los listados `personal` con curso (no hay un «primero»). `sufijoAvisos`: cómo cuenta la página sus avisos. */
   { conjunto: 'personal', titulo: 'Personal', cuenta: 'personas', acuerdoHecho: ACUERDO_HECHO_, montador: 'personal', versionMontador: 2, porCursos: true,
@@ -3729,7 +4004,7 @@ function siglaPrimaria_(nombre, sinSigla) {
 /* ==== HechosLeer.gs ==== */
 /* Los lectores: abren un listado y devuelven SOLO lo que la tabla de campos nombra, ya interpretado. Se guarda en _interno/leido/<clave>.json
    con la huella del fichero y la versión del lector: mientras no cambie ninguna de las dos, no se vuelve a abrir. Lleva datos de menores: solo en Drive. */
-function lectorDe_(nombre) { return { regalum: leerRegAlum_, matricula: leerMatricula_, censo: leerCensoNeae_, personal: leerPersonal_, libros: leerLibros_, ausencias: leerAusencias_, profesorado: leerProfesorado_, horario: leerHorario_, tutorias: leerTutorias_, consejo: leerConsejo_, entrega: leerEntrega_ }[nombre]; }
+function lectorDe_(nombre) { return { regalum: leerRegAlum_, matricula: leerMatricula_, censo: leerCensoNeae_, cuaderno: leerCuaderno_, personal: leerPersonal_, libros: leerLibros_, ausencias: leerAusencias_, profesorado: leerProfesorado_, horario: leerHorario_, tutorias: leerTutorias_, consejo: leerConsejo_, entrega: leerEntrega_ }[nombre]; }
 
 /* «2026» → «26-27». Como anoAcademico_ de BD Alumnado. */
 function anoAcademicoHecho_(ano) {
@@ -3930,7 +4205,7 @@ function registroDeAlumnado_(conj, id, filas, fila, matriculado, m, x) {
   const datos = {};
   x = x || {};
   const deHistoria = function (k) {
-    return (x.hist && x.hist[k] !== undefined) ? x.hist[k] : ((x.prim && x.prim[k] !== undefined) ? x.prim[k] : ((x.sec && x.sec[k] !== undefined) ? x.sec[k] : ((x.censo && x.censo[k] !== undefined) ? x.censo[k] : undefined)));
+    return (x.hist && x.hist[k] !== undefined) ? x.hist[k] : ((x.prim && x.prim[k] !== undefined) ? x.prim[k] : ((x.sec && x.sec[k] !== undefined) ? x.sec[k] : ((x.censo && x.censo[k] !== undefined) ? x.censo[k] : ((x.cuaderno && x.cuaderno[k] !== undefined) ? x.cuaderno[k] : undefined))));
   };
   conj.campos.forEach(function (c) {
     let v = null;
@@ -4006,9 +4281,16 @@ function montarAlumnado_(conj, leido, grupos, parte, anios, matriculas, otros) {
     cand.forEach(function (c, i) { if (c.aviso && cruceCenso.asign[i]) c.aviso.datos.censo = clavesDeCenso_(cruceCenso.asign[i]); });
     censo.avisos.forEach(function (d) { cruceCenso.avisos.unshift({ tipo: 'censo-fichero', id: null, datos: { detalle: d } }); });
   }
+  /* Fila 20: el cuaderno de notas del curso pasado, para quien está matriculado y venía de un curso de ESO de este centro. */
+  const cuad = parte.anio && otros['cuaderno-notas'] ? prepararCuaderno_(otros['cuaderno-notas']) : null;
   const registros = sel.map(function (s) {
     const m = mm[s.id] || null;
-    const x = { prim: null, sec: null, hist: null, censo: null };
+    const x = { prim: null, sec: null, hist: null, censo: null, cuaderno: null };
+    if (cuad && s.matriculado) {
+      if (hs[s.id] === undefined) hs[s.id] = historialDeAlumno_(s.filas);
+      const h = hs[s.id], d = h && h.cursoPasado ? clavesDeCuaderno_(cuad, h.cursoPasado, s.fila.v.alumno || '') : null;
+      if (d) { x.cuaderno = d.claves; if (d.aviso) cuad.avisos.push(d.aviso); }
+    }
     if (cruceCenso) {
       const i = cruceCenso.cand.findIndex(function (c) { return c.id === s.id; });
       if (i !== -1) {
@@ -4033,7 +4315,7 @@ function montarAlumnado_(conj, leido, grupos, parte, anios, matriculas, otros) {
     return registroDeAlumnado_(conj, s.id, s.filas, s.fila, s.matriculado, m, x);
   });
   const avisos = leido.sinId.filter(function (s) { return parte.anio ? s.ano === parte.anio : anios.indexOf(s.ano) === -1; })
-    .map(function (s) { return { tipo: 'sin-id', id: null, datos: s.datos }; }).concat(cruce.avisos, asignados.avisos, cruceCenso ? cruceCenso.avisos : []);
+    .map(function (s) { return { tipo: 'sin-id', id: null, datos: s.datos }; }).concat(cruce.avisos, asignados.avisos, cruceCenso ? cruceCenso.avisos : [], cuad ? cuad.avisos : []);
   const o = { acuerdoHecho: conj.acuerdoHecho, conjunto: conj.conjunto, parte: parte.parte, cursoEscolar: parte.cursoEscolar, generado: ahoraMadrid_(), origen: DUENO_CD_ };
   if (parte.anio) o.columnasMatricula = columnasDeMatricula_(mat);
   o.campos = camposPublicos_(conj, !parte.anio); o.registros = registros; o.avisos = avisos;
@@ -7137,6 +7419,7 @@ function fuentesNecesarias_(indice, avance, conj) {
   if (!e0) return null;
   const lista = [{ fuente: primera, entrada: e0, k: primera.clave }];
   const cursos = partesDe_(conj.montador)(avance.leidos[primera.clave]).filter(function (p) { return p.anio; }).map(function (p) { return p.cursoEscolar; });
+  const cursosAnteriores = cursos.map(cursoAnteriorDe_);
   conj.fuentes.slice(1).forEach(function (f) {
     if (f.porAlumno) {
       /* Un tipo de ficheros «de un solo alumno»: su entrada de resumen del índice (con la huella de todos sus ficheros). */
@@ -7144,12 +7427,18 @@ function fuentesNecesarias_(indice, avance, conj) {
       if (r) lista.push({ fuente: f, entrada: r, k: f.clave });
       return;
     }
-    indice.listados.filter(function (e) { return e.clave === f.clave && !e.porAlumno && cursos.indexOf(e.cursoEscolar) !== -1; })
+    indice.listados.filter(function (e) { return e.clave === f.clave && !e.porAlumno && (f.delAnterior ? cursosAnteriores : cursos).indexOf(e.cursoEscolar) !== -1; })
       .sort(function (a, b) { return (a.variante || '') < (b.variante || '') ? -1 : 1; })
       .forEach(function (e) { lista.push({ fuente: f, entrada: e, k: claveLeido_(e.clave, e.variante) }); });
   });
   return lista;
 }
+
+/* El curso anterior a uno («26-27» → «25-26»). */
+function cursoAnteriorDe_(curso) { return parDeCursos_(anioDeCurso_(curso) - 1); }
+
+/* El curso del que tiene que ser el listado de una fuente para una parte: el mismo, o el anterior si la fuente es `delAnterior` (el cuaderno de notas). */
+function cursoDeFuente_(fuente, cursoDeLaParte) { return fuente.delAnterior ? cursoAnteriorDe_(cursoDeLaParte) : cursoDeLaParte; }
 
 function leidoAlDia_(avance, x) {
   const l = avance.leidos[x.k];
@@ -7181,7 +7470,7 @@ function fuentesDeParte_(conj, parte, necesarias, avance, indice) {
   const conMatricula = !!parte.anio && necesarias.some(function (x) { return x.fuente.esMatricula && x.entrada.cursoEscolar === parte.cursoEscolar; });
   return necesarias.filter(function (x) {
     if (x.fuente === conj.fuentes[0]) return true;
-    if (x.fuente.porCurso) return !!parte.anio && x.entrada.cursoEscolar === parte.cursoEscolar;
+    if (x.fuente.porCurso) return !!parte.anio && x.entrada.cursoEscolar === cursoDeFuente_(x.fuente, parte.cursoEscolar);
     return conMatricula && !!x.fuente.soloActuales;
   }).map(function (x) { return { clave: x.entrada.clave, variante: x.entrada.variante || '', huella: (avance.leidos[x.k] || {}).huella || '' }; });
 }
@@ -7378,7 +7667,7 @@ function hacerTareaHechosInterna_(raiz, t, indice, avance, cache, limite) {
   const otros = {};
   t.necesarias.forEach(function (x) {
     if (x.fuente === conj.fuentes[0] || x.fuente.esMatricula || !t.parte.anio) return;
-    if (x.fuente.porAlumno ? !matriculas.length : x.entrada.cursoEscolar !== t.parte.cursoEscolar) return;
+    if (x.fuente.porAlumno ? !matriculas.length : x.entrada.cursoEscolar !== cursoDeFuente_(x.fuente, t.parte.cursoEscolar)) return;
     otros[x.fuente.clave] = cargar(x.k);
   });
   if (!primero || matriculas.some(function (m) { return !m; }) || Object.keys(otros).some(function (k) { return !otros[k]; })) return;
@@ -7421,7 +7710,7 @@ const CONTADORES_AVISO_ = {
   'sin-id': 'sinId', 'matricula-sin-ficha': 'sinFicha', 'matricula-repetida': 'matriculaRepetida', 'matricula-modalidad': 'matriculaModalidad',
   'expediente-sin-alumno': 'expedienteSinAlumno', 'expediente-ambiguo': 'expedienteAmbiguo', 'expediente-repetido': 'expedienteRepetido',
   'expediente-ilegible': 'expedienteIlegible', 'expediente-aviso': 'expedienteAviso', 'censo-sin-alumno': 'censoSinAlumno',
-  'censo-empate': 'censoEmpate', 'censo-repetida': 'censoRepetida', 'censo-fichero': 'censoFichero',
+  'censo-empate': 'censoEmpate', 'censo-repetida': 'censoRepetida', 'censo-fichero': 'censoFichero', 'cuaderno-fichero': 'cuadernoFichero', 'cuaderno-nombre-incompleto': 'cuadernoNombreIncompleto',
   'personal-sin-id': 'personalSinId', 'personal-en-dos-listados': 'personalEnDosListados', 'personal-fichero': 'personalFichero',
   'tutoria-fichero': 'tutoriaFichero', 'tutoria-sin-id': 'tutoriaSinId', 'tutoria-no-esta-en-personal': 'tutoriaNoEstaEnPersonal',
   'tutoria-grupo-sin-tutor': 'tutoriaGrupoSinTutor', 'tutoria-hueco-hoy': 'tutoriaHuecoHoy', 'tutoria-dos-tutores-hoy': 'tutoriaDosTutoresHoy',
@@ -7623,6 +7912,8 @@ const FRASES_AVISO_ = {
   'censo-empate': 'Una ficha del censo NEAE podría ser de varios alumnos y no se ha unido a ninguno.',
   'censo-repetida': 'Una ficha del censo NEAE ya estaba unida a ese alumno y esta se ha dejado fuera.',
   'censo-fichero': '{detalle}',
+  'cuaderno-fichero': '{detalle}',
+  'cuaderno-nombre-incompleto': 'En el cuaderno de notas, hoja «EV {curso} ESO», un alumno figura como «{enLaHoja}», sin su segundo apellido; se ha dado por hecho que es el mismo.',
   'personal-sin-id': 'Una fila del listado de personal no trae documento y no ha entrado en ninguna ficha.',
   'personal-en-dos-listados': 'La persona sale a la vez como docente y como no docente; se ha usado un solo listado.',
   'personal-fichero': '{detalle}',
@@ -8209,9 +8500,9 @@ const COMPROBACIONES_ = [
   { id: 'comprob-ilegibles', fila: 110, que: 'Cuántos ficheros de comprobaciones estropeados se han apartado en _interno (comprobaciones-ilegible-…); solo cifras, nunca mal: no hay nada que arreglar', funcion: 'cmpComprobIlegibles_' },
   { id: 'json-ilegibles', fila: 115, que: 'Cuántos ficheros JSON de la carpeta no se pueden leer (bien si 0) y cuántos de ellos solo tienen restos detrás del JSON entero', funcion: 'cmpJsonIlegibles_' }, { id: 'registro-apartado', fila: 180, que: 'Cuántos historiales de subidas estropeados se han apartado en _interno (registro-ilegible-…) y si el de ahora se puede leer; solo cifras, nunca mal: no hay nada que arreglar', funcion: 'cmpRegistroApartado_' },
   { id: 'listados', fila: 14, que: 'Cuántas entradas tiene cada listado y cuántas se han quedado viejas', funcion: 'cmpListados_' }
-].concat(COMPROBACIONES_FICHA_BD_, COMPROBACIONES_CORRECCIONES_, COMPROBACIONES_INSTRUCCIONES_, COMPROBACIONES_PROFESORADO_, COMPROBACIONES_HORARIO_, COMPROBACIONES_CENTRO2ID_, COMPROBACIONES_SOLICITUDES_, COMPROBACIONES_FICHAJES_, COMPROBACIONES_CONSULTAR_, COMPROBACIONES_LISTADOS_);
+].concat(COMPROBACIONES_FICHA_BD_, COMPROBACIONES_CORRECCIONES_, COMPROBACIONES_INSTRUCCIONES_, COMPROBACIONES_PROFESORADO_, COMPROBACIONES_HORARIO_, COMPROBACIONES_CENTRO2ID_, COMPROBACIONES_SOLICITUDES_, COMPROBACIONES_FICHAJES_, COMPROBACIONES_CUADERNO_, COMPROBACIONES_CONSULTAR_, COMPROBACIONES_LISTADOS_);
 function cmpFuncion_(nombre) {
-  return { cmpCentro2Identificacion_: cmpCentro2Identificacion_, cmpSolicitudesLectura_: cmpSolicitudesLectura_, cmpFichajesLectura_: cmpFichajesLectura_, cmpFichajesSuma_: cmpFichajesSuma_, cmpSolicitudesUnaFicha_: cmpSolicitudesUnaFicha_, cmpProfesoradoLectura_: cmpProfesoradoLectura_, cmpProfesoradoAlumnos_: cmpProfesoradoAlumnos_, cmpHorarioLectura_: cmpHorarioLectura_, cmpHorarioDias_: cmpHorarioDias_, cmpHorarioAvisos_: cmpHorarioAvisos_, cmpInstrucciones_: cmpInstrucciones_, cmpCorreccionesCruce_: cmpCorreccionesCruce_, cmpCorreccionesAplicadas_: cmpCorreccionesAplicadas_, cmpEnsayoFichaIgual_: cmpEnsayoFichaIgual_, cmpEnsayoPersonalIgual_: cmpEnsayoPersonalIgual_, cmpEnsayoTutoriasIgual_: cmpEnsayoTutoriasIgual_, cmpEnsayoConsejoIgual_: cmpEnsayoConsejoIgual_, cmpEnsayoLibrosIgual_: cmpEnsayoLibrosIgual_, cmpEnsayoEmpresasIgual_: cmpEnsayoEmpresasIgual_, cmpEnsayoAdministracionesIgual_: cmpEnsayoAdministracionesIgual_, cmpEnsayoCargosIgual_: cmpEnsayoCargosIgual_, cmpPaginaResponde_: cmpPaginaResponde_, cmpQuienMonta_: cmpQuienMonta_, cmpIdsRellenos_: cmpIdsRellenos_, cmpComprobIlegibles_: cmpComprobIlegibles_, cmpRegistroApartado_: cmpRegistroApartado_, cmpLibrosLectura_: cmpLibrosLectura_, cmpAusenciasLectura_: cmpAusenciasLectura_, cmpAusenciasUnaFicha_: cmpAusenciasUnaFicha_, cmpLibrosUnaFicha_: cmpLibrosUnaFicha_, cmpSubidasTemporales_: cmpSubidasTemporales_, cmpRecibidosPendientes_: cmpRecibidosPendientes_, cmpDiagnosticoLimpio_: cmpDiagnosticoLimpio_, cmpDiagnosticoEnvio_: cmpDiagnosticoEnvio_, cmpClaveGithub_: cmpClaveGithub_, cmpAntiguaSinPantalla_: cmpAntiguaSinPantalla_, cmpAvisosPantalla_: cmpAvisosPantalla_, cmpSoporteEnvio_: cmpSoporteEnvio_, cmpIndiceYCarpetas_: cmpIndiceYCarpetas_, cmpHechosPartes_: cmpHechosPartes_, cmpHechosIdUnico_: cmpHechosIdUnico_, cmpHechosCampos_: cmpHechosCampos_,
+  return { cmpCentro2Identificacion_: cmpCentro2Identificacion_, cmpSolicitudesLectura_: cmpSolicitudesLectura_, cmpFichajesLectura_: cmpFichajesLectura_, cmpCuadernoLectura_: cmpCuadernoLectura_, cmpCuadernoUnaFicha_: cmpCuadernoUnaFicha_, cmpFichajesSuma_: cmpFichajesSuma_, cmpSolicitudesUnaFicha_: cmpSolicitudesUnaFicha_, cmpProfesoradoLectura_: cmpProfesoradoLectura_, cmpProfesoradoAlumnos_: cmpProfesoradoAlumnos_, cmpHorarioLectura_: cmpHorarioLectura_, cmpHorarioDias_: cmpHorarioDias_, cmpHorarioAvisos_: cmpHorarioAvisos_, cmpInstrucciones_: cmpInstrucciones_, cmpCorreccionesCruce_: cmpCorreccionesCruce_, cmpCorreccionesAplicadas_: cmpCorreccionesAplicadas_, cmpEnsayoFichaIgual_: cmpEnsayoFichaIgual_, cmpEnsayoPersonalIgual_: cmpEnsayoPersonalIgual_, cmpEnsayoTutoriasIgual_: cmpEnsayoTutoriasIgual_, cmpEnsayoConsejoIgual_: cmpEnsayoConsejoIgual_, cmpEnsayoLibrosIgual_: cmpEnsayoLibrosIgual_, cmpEnsayoEmpresasIgual_: cmpEnsayoEmpresasIgual_, cmpEnsayoAdministracionesIgual_: cmpEnsayoAdministracionesIgual_, cmpEnsayoCargosIgual_: cmpEnsayoCargosIgual_, cmpPaginaResponde_: cmpPaginaResponde_, cmpQuienMonta_: cmpQuienMonta_, cmpIdsRellenos_: cmpIdsRellenos_, cmpComprobIlegibles_: cmpComprobIlegibles_, cmpRegistroApartado_: cmpRegistroApartado_, cmpLibrosLectura_: cmpLibrosLectura_, cmpAusenciasLectura_: cmpAusenciasLectura_, cmpAusenciasUnaFicha_: cmpAusenciasUnaFicha_, cmpLibrosUnaFicha_: cmpLibrosUnaFicha_, cmpSubidasTemporales_: cmpSubidasTemporales_, cmpRecibidosPendientes_: cmpRecibidosPendientes_, cmpDiagnosticoLimpio_: cmpDiagnosticoLimpio_, cmpDiagnosticoEnvio_: cmpDiagnosticoEnvio_, cmpClaveGithub_: cmpClaveGithub_, cmpAntiguaSinPantalla_: cmpAntiguaSinPantalla_, cmpAvisosPantalla_: cmpAvisosPantalla_, cmpSoporteEnvio_: cmpSoporteEnvio_, cmpIndiceYCarpetas_: cmpIndiceYCarpetas_, cmpHechosPartes_: cmpHechosPartes_, cmpHechosIdUnico_: cmpHechosIdUnico_, cmpHechosCampos_: cmpHechosCampos_,
     cmpFichaSinPerdidas_: cmpFichaSinPerdidas_, cmpJsonIlegibles_: cmpJsonIlegibles_, cmpConsultarPantalla_: cmpConsultarPantalla_, cmpConsultasGuardadas_: cmpConsultasGuardadas_, cmpConsultarCursoAnterior_: cmpConsultarCursoAnterior_, cmpConsultarSalida_: cmpConsultarSalida_, cmpListadosOrden_: cmpListadosOrden_, cmpHechosAvisos_: cmpHechosAvisos_, cmpHechosFuentes_: cmpHechosFuentes_, cmpTandas_: cmpTandas_, cmpEntradaSinRecoger_: cmpEntradaSinRecoger_, cmpHechosAlSubir_: cmpHechosAlSubir_, cmpTiempos_: cmpTiempos_, cmpMatriculaCruce_: cmpMatriculaCruce_, cmpMatriculaUnaFicha_: cmpMatriculaUnaFicha_, cmpMatriculaAulaEspecifica_: cmpMatriculaAulaEspecifica_, cmpCentro2Tablas_: cmpCentro2Tablas_, cmpExpedientesCruce_: cmpExpedientesCruce_, cmpHistoriaSinNegativos_: cmpHistoriaSinNegativos_, cmpCensoCruce_: cmpCensoCruce_, cmpEntregas_: cmpEntregas_, cmpFichaCompleta_: cmpFichaCompleta_, cmpCensoUnaFicha_: cmpCensoUnaFicha_, cmpSinClasificar_: cmpSinClasificar_, cmpListados_: cmpListados_, cmpAdmisionPorNivel_: cmpAdmisionPorNivel_, cmpPersonalCruce_: cmpPersonalCruce_, cmpPersonalUnaFicha_: cmpPersonalUnaFicha_, cmpTutoriasCruce_: cmpTutoriasCruce_, cmpTutoriasLectura_: cmpTutoriasLectura_, cmpTutoriasHoy_: cmpTutoriasHoy_, cmpTutoriasSobras_: cmpTutoriasSobras_, cmpConsejoCruce_: cmpConsejoCruce_, cmpConsejoUnaFicha_: cmpConsejoUnaFicha_, cmpConsejoHoy_: cmpConsejoHoy_, cmpEmpresasCruce_: cmpEmpresasCruce_, cmpEmpresasUnaFicha_: cmpEmpresasUnaFicha_, cmpAdministracionesCruce_: cmpAdministracionesCruce_, cmpAdministracionesUnaFicha_: cmpAdministracionesUnaFicha_, cmpCargosCruce_: cmpCargosCruce_, cmpCargosUnaFicha_: cmpCargosUnaFicha_, cmpCargosHoy_: cmpCargosHoy_, cmpContactosCruce_: cmpContactosCruce_, cmpContactosUnaFicha_: cmpContactosUnaFicha_, cmpFichaIgualQueBd_: cmpFichaIgualQueBd_, cmpFichaIgualClaves_: cmpFichaIgualClaves_, cmpSoporteBotonUnico_: cmpSoporteBotonUnico_, cmpListadosSinSolapes_: cmpListadosSinSolapes_ }[nombre];
 }
 /* Los ids de todos los ficheros (no borrados) de una carpeta y de sus hijas. */
@@ -9319,7 +9610,7 @@ const DIAG_PREFIJOS_ = { alumnado: 'A-', personal: 'P-' };
 const DIAG_REGLAS_ = {
   alumnado: { campos: { curso: 'cat', unidad: 'grupo5', ensenanza: 'cat', estadoMatricula: 'cat', modalidad: 'cat', matriculaNivel: 'cat', cursoAnterior: 'cat', repiteCurso: 'sino', repeticionesEso: 'num',
     cursosRepetidosEso: 'cat', fuenteEso: 'cat', repeticionesPrimaria: 'num', cursosRepetidosPrimaria: 'cat', fuentePrimaria: 'cat', repetiaAnteriorBruto: 'cat', repSinLocalizarBruto: 'num',
-    primariaExpediente: 'sino', primariaCompleto: 'sino', primariaInicioNormal: 'sino', secundariaExpediente: 'sino', secundariaSuspensosAnterior: 'num', numPendientes: 'num', pendientes: 'lista',
+    primariaExpediente: 'sino', primariaCompleto: 'sino', primariaInicioNormal: 'sino', secundariaExpediente: 'sino', secundariaSuspensosAnterior: 'num', enCuadernoAnterior: 'sino', suspensosAnteriorCuaderno: 'num', numPendientes: 'num', pendientes: 'lista',
     materias: { tabla: { materia: 'cat', situacion: 'cat' } }, trayectoria: { tabla: { ano: 'periodo', curso: 'cat', unidad: 'grupo5', estado: 'cat' } } } },
   personal: { campos: { tipoPersonal: 'cat', puesto: 'cat', especialidad: 'cat', fechaTomaPosesion: 'fecha', fechaCese: 'fecha', situacion: 'cat', listados: 'lista',
     puestos: { tabla: { listado: 'cat', puesto: 'cat', fechaTomaPosesion: 'fecha', fechaCese: 'fecha' } } } },
@@ -11040,6 +11331,51 @@ function cmpFichajesSuma_(ctx) {
     });
   });
   return { estado: malos || dosFicheros ? 'mal' : 'bien', cifras: { cursos: d.length, registros: registros, 'dias-con-dos-ficheros': dosFicheros, 'repetidos-o-vacios': malos } };
+}
+
+/* ==== ComprobCuaderno.gs ==== */
+/* Las comprobaciones del cuaderno de notas (fila 20 de BD Alumnado). Solo leen y solo cuentan: ni un nombre ni una nota salen de aquí. */
+
+/* La parte `actuales` del curso de hoy (o la más nueva), abierta, y lo leído del cuaderno de su curso anterior. null si no hay ninguno de los dos. */
+function cmpDatosCuaderno_(ctx) {
+  const partes = (ctx.indice.hechos || []).filter(function (h) { return h.conjunto === 'alumnado' && h.parte === 'actuales'; });
+  const usan = partes.filter(function (h) { return (h.fuentes || []).some(function (f) { return f.clave === 'cuaderno-notas'; }); });
+  if (!usan.length) return null;
+  return usan.map(function (h) {
+    const f = h.fuentes.filter(function (x) { return x.clave === 'cuaderno-notas'; })[0];
+    const k = claveLeido_('cuaderno-notas', f.variante), leido = ctx.avance.leidos[k] ? cargarLeido_(ctx.raiz, k) : null;
+    return { h: h, p: cmpAbrirParte_(ctx, h), leido: leido };
+  });
+}
+
+/* `cuaderno-lectura` (dato): por parte que lo usa, cuántas hojas y alumnos trae el cuaderno, cuántos avisos del fichero y cuántos alumnos de la parte llevan sus notas. */
+function cmpCuadernoLectura_(ctx) {
+  const d = cmpDatosCuaderno_(ctx);
+  if (!d) return { estado: 'sin datos', cifras: { partes: 0 } };
+  let hojas = 0, alumnos = 0, avisos = 0, conNotas = 0, sinEl = 0, malos = 0;
+  d.forEach(function (c) {
+    if (!c.p || !c.leido) { malos++; return; }
+    Object.keys(c.leido.hojas).forEach(function (n) { hojas++; alumnos += c.leido.hojas[n].length; });
+    avisos += (c.leido.avisos || []).length;
+    c.p.obj.registros.forEach(function (r) { if (r.datos.enCuadernoAnterior === true) conNotas++; else if (r.datos.enCuadernoAnterior === false) sinEl++; });
+  });
+  return { estado: malos ? 'mal' : 'dato', cifras: { partes: d.length, hojas: hojas, 'alumnos-en-el-cuaderno': alumnos, 'avisos-del-fichero': avisos, 'con-sus-notas': conNotas, 'no-estan-en-el-cuaderno': sinEl, 'partes-que-no-se-abren': malos } };
+}
+
+/* `cuaderno-una-ficha` (bien/mal): quien lleva `enCuadernoAnterior` verdadero lleva su número de suspensos; quien lo lleva falso o ausente no lleva ni suspensos ni notas. */
+function cmpCuadernoUnaFicha_(ctx) {
+  const d = cmpDatosCuaderno_(ctx);
+  if (!d) return { estado: 'sin datos', cifras: { partes: 0 } };
+  let registros = 0, malos = 0, partesMalas = 0;
+  d.forEach(function (c) {
+    if (!c.p) { partesMalas++; return; }
+    c.p.obj.registros.forEach(function (r) {
+      registros++;
+      const x = r.datos, esta = x.enCuadernoAnterior === true, tiene = x.suspensosAnteriorCuaderno !== undefined || x.notasAnteriorCuaderno !== undefined;
+      if ((esta && typeof x.suspensosAnteriorCuaderno !== 'number') || (!esta && tiene)) malos++;
+    });
+  });
+  return { estado: malos || partesMalas ? 'mal' : 'bien', cifras: { partes: d.length, registros: registros, 'fichas-mal': malos, 'partes-que-no-se-abren': partesMalas } };
 }
 
 /* ==== Profesorado.gs ==== */
