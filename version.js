@@ -1,1 +1,1 @@
-window.VERSION_PAGINA = 'página nueva v48';
+window.VERSION_PAGINA = 'página nueva v49';

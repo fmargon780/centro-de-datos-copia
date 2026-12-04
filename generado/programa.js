@@ -1,6 +1,6 @@
 /* Generado por pagina/construir.mjs a partir de la aplicación de hoy. No se edita a mano. */
 /* ==== Version.gs ==== */
-const VERSION_CD = 'CD v90';
+const VERSION_CD = 'CD v91';
 /* El lanzador más viejo con el que este programa funciona. Igual que lanzadorMinimo de manifiesto.json (lo vigila una prueba). */
 const LANZADOR_MINIMO = 2;
 
@@ -8510,6 +8510,7 @@ const COMPROBACIONES_ = [
   { id: 'contactos-una-ficha', fila: 98, que: 'En los contactos no hay ningún id repetido, todo docente del personal de hoy tiene su registro, cada dato tiene la forma de las reglas y su origen, y la fuente de la parte es la de ahora', funcion: 'cmpContactosUnaFicha_' },
   { id: 'ficha-igual-que-bd', fila: 26, que: 'Cuántos alumnos y cuántas claves de la ficha de aquí difieren de ALUMNADO-BD.json de BD Alumnado, y si los dos lados se hicieron con los mismos ficheros', funcion: 'cmpFichaIgualQueBd_' },
   { id: 'ficha-igual-claves', fila: 26, que: 'En qué claves y de qué forma difiere la ficha de aquí de ALUMNADO-BD.json: solo cuentas, nunca un valor', funcion: 'cmpFichaIgualClaves_' },
+  { id: 'configuracion-horarios', fila: 805, que: 'Si el horario de atención al público y el horario lectivo están puestos en la configuración del centro (solo si o no, nunca el texto)', funcion: 'cmpConfiguracionHorarios_' },
   { id: 'soporte-boton-unico', fila: 20, que: 'El botón único de soporte carga en la página', funcion: 'cmpSoporteBotonUnico_' },
   { id: 'soporte-envio', fila: 30, que: 'El último envío de un aviso desde el botón de soporte de esta página salió bien o mal, con cuántos van de cada', funcion: 'cmpSoporteEnvio_' },
   { id: 'listados-sin-solapes', fila: 31, que: 'La tabla de Listados de la página: cuántas filas y cuántas cajitas tiene y si algún elemento se solapa con otro o se sale por la derecha', funcion: 'cmpListadosSinSolapes_' },
@@ -8543,7 +8544,7 @@ const COMPROBACIONES_ = [
 ].concat(COMPROBACIONES_FICHA_BD_, COMPROBACIONES_CORRECCIONES_, COMPROBACIONES_INSTRUCCIONES_, COMPROBACIONES_PROFESORADO_, COMPROBACIONES_HORARIO_, COMPROBACIONES_CENTRO2ID_, COMPROBACIONES_SOLICITUDES_, COMPROBACIONES_FICHAJES_, COMPROBACIONES_CUADERNO_, COMPROBACIONES_CONSULTAR_, COMPROBACIONES_LISTADOS_);
 function cmpFuncion_(nombre) {
   return { cmpCentro2Identificacion_: cmpCentro2Identificacion_, cmpSolicitudesLectura_: cmpSolicitudesLectura_, cmpFichajesLectura_: cmpFichajesLectura_, cmpCuadernoLectura_: cmpCuadernoLectura_, cmpReservadoUnaFicha_: cmpReservadoUnaFicha_, cmpCuadernoUnaFicha_: cmpCuadernoUnaFicha_, cmpFichajesSuma_: cmpFichajesSuma_, cmpSolicitudesUnaFicha_: cmpSolicitudesUnaFicha_, cmpProfesoradoLectura_: cmpProfesoradoLectura_, cmpProfesoradoAlumnos_: cmpProfesoradoAlumnos_, cmpHorarioLectura_: cmpHorarioLectura_, cmpHorarioDias_: cmpHorarioDias_, cmpHorarioAvisos_: cmpHorarioAvisos_, cmpInstrucciones_: cmpInstrucciones_, cmpCorreccionesCruce_: cmpCorreccionesCruce_, cmpCorreccionesAplicadas_: cmpCorreccionesAplicadas_, cmpEnsayoFichaIgual_: cmpEnsayoFichaIgual_, cmpEnsayoPersonalIgual_: cmpEnsayoPersonalIgual_, cmpEnsayoTutoriasIgual_: cmpEnsayoTutoriasIgual_, cmpEnsayoConsejoIgual_: cmpEnsayoConsejoIgual_, cmpEnsayoLibrosIgual_: cmpEnsayoLibrosIgual_, cmpEnsayoEmpresasIgual_: cmpEnsayoEmpresasIgual_, cmpEnsayoAdministracionesIgual_: cmpEnsayoAdministracionesIgual_, cmpEnsayoCargosIgual_: cmpEnsayoCargosIgual_, cmpPaginaResponde_: cmpPaginaResponde_, cmpQuienMonta_: cmpQuienMonta_, cmpIdsRellenos_: cmpIdsRellenos_, cmpComprobIlegibles_: cmpComprobIlegibles_, cmpRegistroApartado_: cmpRegistroApartado_, cmpLibrosLectura_: cmpLibrosLectura_, cmpAusenciasLectura_: cmpAusenciasLectura_, cmpAusenciasUnaFicha_: cmpAusenciasUnaFicha_, cmpLibrosUnaFicha_: cmpLibrosUnaFicha_, cmpSubidasTemporales_: cmpSubidasTemporales_, cmpRecibidosPendientes_: cmpRecibidosPendientes_, cmpDiagnosticoLimpio_: cmpDiagnosticoLimpio_, cmpDiagnosticoEnvio_: cmpDiagnosticoEnvio_, cmpClaveGithub_: cmpClaveGithub_, cmpAntiguaSinPantalla_: cmpAntiguaSinPantalla_, cmpAvisosPantalla_: cmpAvisosPantalla_, cmpSoporteEnvio_: cmpSoporteEnvio_, cmpIndiceYCarpetas_: cmpIndiceYCarpetas_, cmpHechosPartes_: cmpHechosPartes_, cmpHechosIdUnico_: cmpHechosIdUnico_, cmpHechosCampos_: cmpHechosCampos_,
-    cmpFichaSinPerdidas_: cmpFichaSinPerdidas_, cmpJsonIlegibles_: cmpJsonIlegibles_, cmpConsultarPantalla_: cmpConsultarPantalla_, cmpConsultasGuardadas_: cmpConsultasGuardadas_, cmpConsultarCursoAnterior_: cmpConsultarCursoAnterior_, cmpConsultarSalida_: cmpConsultarSalida_, cmpListadosOrden_: cmpListadosOrden_, cmpHechosAvisos_: cmpHechosAvisos_, cmpHechosFuentes_: cmpHechosFuentes_, cmpTandas_: cmpTandas_, cmpEntradaSinRecoger_: cmpEntradaSinRecoger_, cmpHechosAlSubir_: cmpHechosAlSubir_, cmpTiempos_: cmpTiempos_, cmpMatriculaCruce_: cmpMatriculaCruce_, cmpMatriculaUnaFicha_: cmpMatriculaUnaFicha_, cmpMatriculaAulaEspecifica_: cmpMatriculaAulaEspecifica_, cmpCentro2Tablas_: cmpCentro2Tablas_, cmpExpedientesCruce_: cmpExpedientesCruce_, cmpHistoriaSinNegativos_: cmpHistoriaSinNegativos_, cmpCensoCruce_: cmpCensoCruce_, cmpEntregas_: cmpEntregas_, cmpFichaCompleta_: cmpFichaCompleta_, cmpCensoUnaFicha_: cmpCensoUnaFicha_, cmpSinClasificar_: cmpSinClasificar_, cmpListados_: cmpListados_, cmpAdmisionPorNivel_: cmpAdmisionPorNivel_, cmpPersonalCruce_: cmpPersonalCruce_, cmpPersonalUnaFicha_: cmpPersonalUnaFicha_, cmpTutoriasCruce_: cmpTutoriasCruce_, cmpTutoriasLectura_: cmpTutoriasLectura_, cmpTutoriasHoy_: cmpTutoriasHoy_, cmpTutoriasSobras_: cmpTutoriasSobras_, cmpConsejoCruce_: cmpConsejoCruce_, cmpConsejoUnaFicha_: cmpConsejoUnaFicha_, cmpConsejoHoy_: cmpConsejoHoy_, cmpEmpresasCruce_: cmpEmpresasCruce_, cmpEmpresasUnaFicha_: cmpEmpresasUnaFicha_, cmpAdministracionesCruce_: cmpAdministracionesCruce_, cmpAdministracionesUnaFicha_: cmpAdministracionesUnaFicha_, cmpCargosCruce_: cmpCargosCruce_, cmpCargosUnaFicha_: cmpCargosUnaFicha_, cmpCargosHoy_: cmpCargosHoy_, cmpContactosCruce_: cmpContactosCruce_, cmpContactosUnaFicha_: cmpContactosUnaFicha_, cmpFichaIgualQueBd_: cmpFichaIgualQueBd_, cmpFichaIgualClaves_: cmpFichaIgualClaves_, cmpSoporteBotonUnico_: cmpSoporteBotonUnico_, cmpListadosSinSolapes_: cmpListadosSinSolapes_ }[nombre];
+    cmpFichaSinPerdidas_: cmpFichaSinPerdidas_, cmpJsonIlegibles_: cmpJsonIlegibles_, cmpConsultarPantalla_: cmpConsultarPantalla_, cmpConsultasGuardadas_: cmpConsultasGuardadas_, cmpConsultarCursoAnterior_: cmpConsultarCursoAnterior_, cmpConsultarSalida_: cmpConsultarSalida_, cmpListadosOrden_: cmpListadosOrden_, cmpHechosAvisos_: cmpHechosAvisos_, cmpHechosFuentes_: cmpHechosFuentes_, cmpTandas_: cmpTandas_, cmpEntradaSinRecoger_: cmpEntradaSinRecoger_, cmpHechosAlSubir_: cmpHechosAlSubir_, cmpTiempos_: cmpTiempos_, cmpMatriculaCruce_: cmpMatriculaCruce_, cmpMatriculaUnaFicha_: cmpMatriculaUnaFicha_, cmpMatriculaAulaEspecifica_: cmpMatriculaAulaEspecifica_, cmpCentro2Tablas_: cmpCentro2Tablas_, cmpExpedientesCruce_: cmpExpedientesCruce_, cmpHistoriaSinNegativos_: cmpHistoriaSinNegativos_, cmpCensoCruce_: cmpCensoCruce_, cmpEntregas_: cmpEntregas_, cmpFichaCompleta_: cmpFichaCompleta_, cmpCensoUnaFicha_: cmpCensoUnaFicha_, cmpSinClasificar_: cmpSinClasificar_, cmpListados_: cmpListados_, cmpAdmisionPorNivel_: cmpAdmisionPorNivel_, cmpPersonalCruce_: cmpPersonalCruce_, cmpPersonalUnaFicha_: cmpPersonalUnaFicha_, cmpTutoriasCruce_: cmpTutoriasCruce_, cmpTutoriasLectura_: cmpTutoriasLectura_, cmpTutoriasHoy_: cmpTutoriasHoy_, cmpTutoriasSobras_: cmpTutoriasSobras_, cmpConsejoCruce_: cmpConsejoCruce_, cmpConsejoUnaFicha_: cmpConsejoUnaFicha_, cmpConsejoHoy_: cmpConsejoHoy_, cmpEmpresasCruce_: cmpEmpresasCruce_, cmpEmpresasUnaFicha_: cmpEmpresasUnaFicha_, cmpAdministracionesCruce_: cmpAdministracionesCruce_, cmpAdministracionesUnaFicha_: cmpAdministracionesUnaFicha_, cmpCargosCruce_: cmpCargosCruce_, cmpCargosUnaFicha_: cmpCargosUnaFicha_, cmpCargosHoy_: cmpCargosHoy_, cmpContactosCruce_: cmpContactosCruce_, cmpContactosUnaFicha_: cmpContactosUnaFicha_, cmpFichaIgualQueBd_: cmpFichaIgualQueBd_, cmpFichaIgualClaves_: cmpFichaIgualClaves_, cmpSoporteBotonUnico_: cmpSoporteBotonUnico_, cmpConfiguracionHorarios_: cmpConfiguracionHorarios_, cmpListadosSinSolapes_: cmpListadosSinSolapes_ }[nombre];
 }
 /* Los ids de todos los ficheros (no borrados) de una carpeta y de sus hijas. */
 function cmpIdsDeFicheros_(carpeta, ids) {
@@ -8606,7 +8607,6 @@ function cmpHechosPartes_(ctx) {
   const falta = anos.indexOf(anioInicioActual_()) !== -1 && !hechos.some(function (h) { return h.parte === 'actuales' && h.cursoEscolar === cursoActual_(); }) ? 1 : 0;
   return { estado: mal + sinFichero + falta ? 'mal' : 'bien', cifras: { partes: hechos.length, 'no-coinciden': mal, 'sin-fichero': sinFichero, 'falta-la-actual': falta } };
 }
-
 function cmpHechosIdUnico_(ctx) {
   const hechos = ctx.indice.hechos || [];
   if (!hechos.length) return { estado: 'sin datos', cifras: { partes: 0 } };
@@ -12291,7 +12291,7 @@ function cmpSubidasTemporales_(ctx) {
 /* ==== Configuracion.gs ==== */
 /* configuracion.json: los datos del centro y la firma de los correos. Solo lo que es del centro. */
 const CAMPOS_CONFIG_ = {
-  centro: ['nombre', 'codigo', 'direccion', 'localidad', 'provincia', 'telefono'],
+  centro: ['nombre', 'codigo', 'direccion', 'localidad', 'provincia', 'telefono', 'horarioAtencion', 'horarioLectivo'],
   correo: ['direccionDelCentro', 'firma']
 };
 const MAX_TEXTO_CONFIG_ = 300;
@@ -12310,7 +12310,7 @@ function errorDeCampo_(grupo, campo, valor) {
 
 function configuracionVacia_() {
   return { contrato: 1, actualizado: '', actualizadoPor: '',
-    centro: { nombre: '', codigo: '', direccion: '', localidad: '', provincia: '', telefono: '' },
+    centro: { nombre: '', codigo: '', direccion: '', localidad: '', provincia: '', telefono: '', horarioAtencion: '', horarioLectivo: '' },
     correo: { direccionDelCentro: '', firma: '' },
     soporte: { buzon: '' } };
 }
@@ -12346,6 +12346,14 @@ function webConfiguracionGuardar(grupo, campo, valor, ctx) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* Comprobación configuracion-horarios (fila 805): solo si cada horario está puesto, nunca el texto. Solo lee. */
+function cmpConfiguracionHorarios_(ctx) {
+  const c = leerJson_(ctx.raiz, 'configuracion.json');
+  const centro = (c && c.centro) || {};
+  const puesto = (k) => typeof centro[k] === 'string' && centro[k].trim() !== '';
+  return { estado: 'dato', cifras: { 'horario-atencion-puesto': puesto('horarioAtencion'), 'horario-lectivo-puesto': puesto('horarioLectivo') } };
 }
 
 /* ==== Soporte.gs ==== */

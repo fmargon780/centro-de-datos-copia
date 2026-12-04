@@ -2080,7 +2080,8 @@ function alternarAlumnos(tr, f) {
 /* La pestaña «Configuración del centro»: se guarda al salir de cada campo, sin botón. */
 var CAMPOS_CENTRO = [
   ['centro', 'nombre', 'Nombre'], ['centro', 'codigo', 'Código (8 cifras)'], ['centro', 'direccion', 'Dirección'],
-  ['centro', 'localidad', 'Localidad'], ['centro', 'provincia', 'Provincia'], ['centro', 'telefono', 'Teléfono']
+  ['centro', 'localidad', 'Localidad'], ['centro', 'provincia', 'Provincia'], ['centro', 'telefono', 'Teléfono'],
+  ['centro', 'horarioAtencion', 'Horario de atención al público'], ['centro', 'horarioLectivo', 'Horario lectivo']
 ];
 var CAMPOS_CORREO = [['correo', 'direccionDelCentro', 'Correo del centro'], ['correo', 'firma', 'Firma de los correos']];
 

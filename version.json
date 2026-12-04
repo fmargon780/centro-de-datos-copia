@@ -1,6 +1,6 @@
 {
-  "version": "página nueva v48",
-  "commit": "0fa5d33",
+  "version": "página nueva v49",
+  "commit": "9a74862",
   "ficheros": {
     ".nojekyll": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "ABRIR EL CENTRO DE DATOS.html": "8c4286ed5914900582434eb6e36dc87ed52fe9a86b62e29065704fa729aa3c94",
@@ -9,18 +9,18 @@
     "ajustes.js": "a2ea8e9a5408010a25809a97b18f30071d01d7053f5f71a8eab87dc97bf82006",
     "arranque.js": "42e8da58165f6442eec6e92e7385efb8237f873e97682940d6de21c36f457edf",
     "carpeta.js": "5355b7a82f29ae29dd6f5c7efd1feab6e8bc334653b21eb6c98ade87acd08261",
-    "commit.js": "2b1cde515c720ec7304be05d4b8e7d8ac864364bca448073afc26129bfc19e4a",
+    "commit.js": "e24b64a3d9f886965d9e449d433121b60f6f5493e985b42d1e66b362ca183662",
     "ensayo.js": "eeb42eee06ada1d053d0088dcb9fd9e01692905e11764850bd6fa92ede83a498",
     "escritura.js": "fd4101f4ade13787e94f950fd80c49fd22c48ed52a2bd52b39525acc1a754d7f",
     "generado/estilos.css": "301ca630863782d9d48bd5ff2f472eb53055fbeaf1e64165ea02074a37d670d0",
-    "generado/pantalla.js": "a3a59c8d0351cea0d3cf7d289adadffcd1a749416d63e2194b3f1f982c96edbc",
-    "generado/programa.js": "7a7122cf5269dea70f07f7317b7573f547443e0ed6d3e8a7356214c8d4319114",
+    "generado/pantalla.js": "d02ddd8dfcc2c7ffaf55db1c63f4a5766b1b73206d0b275baed867c4cf6025b4",
+    "generado/programa.js": "2ffc1038fc2590730a41291a37c8bd1e9fdbb96d32e092225d045a58db0af16b",
     "index.html": "1f2edf814b84bfffe271230a19fce9bb30feb08d1ef11f09f399ddc0edbf2c1b",
     "medidas.js": "b90bc11db319e94d00e317c7c2f1e9785449cfb2958df88da641639e4bafd6fc",
     "publicar.js": "446769cac6bdec8735a624cb25341ae3b41a2eb3d6f0a3e5499dc189924945ef",
     "servidor.js": "d8c653e75f8eeef0552e44a04876e2f06d9b26dd3d4ce4b67d37062fd60dc895",
     "sha256.js": "e1adddc64ad7c011ada5e8a53de4d815d3012229aac2ae67d4fbfbcd5207a824",
     "turno-escritura.js": "0aff4ba1b1bcaf0ee7cac57271fd23e0082b5e221584b3ebf3e685603adb8698",
-    "version.js": "8685af943e6b28ea4e5b4baf3fa37d2948fbea6d1715e8e4ecec7f774823d002"
+    "version.js": "c52edd7eecc297e864ae843b27de8672c80f832326844a0cd9a41dbbf32e3e76"
   }
 }
